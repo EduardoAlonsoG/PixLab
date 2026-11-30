@@ -1,0 +1,361 @@
+/* ==========================================================================
+   PixLab — estilos base
+   Tema oscuro sobrio. Toda la paleta y las medidas viven en variables CSS
+   para que los módulos posteriores reutilicen los mismos valores.
+   ========================================================================== */
+
+:root {
+  /* Paleta */
+  --color-bg: #121417;
+  --color-workspace: #0c0d0f;
+  --color-surface: #1b1e23;
+  --color-surface-raised: #242830;
+  --color-border: #2f343d;
+  --color-text: #e4e7ec;
+  --color-text-muted: #8b93a1;
+  --color-accent: #4c8dff;
+  --color-accent-hover: #6aa1ff;
+  --color-accent-contrast: #ffffff;
+  --color-success: #3fb27f;
+  --color-warning: #e0a23a;
+  --color-danger: #e5534b;
+
+  /* Tablero de ajedrez que deja ver la transparencia de la imagen */
+  --checker-light: #2a2d33;
+  --checker-dark: #1f2227;
+  --checker-size: 16px;
+
+  /* Medidas */
+  --panel-width: 320px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --radius: 6px;
+
+  /* Tipografía */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-size: 14px;
+  --font-size-small: 12px;
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size);
+  line-height: 1.4;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Layout general: lienzo a la izquierda, panel a la derecha
+   -------------------------------------------------------------------------- */
+
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* --------------------------------------------------------------------------
+   Zona de lienzo
+   -------------------------------------------------------------------------- */
+
+.workspace {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-workspace);
+}
+
+/*
+  El viewport es un contenedor de consulta de tamaño: sus unidades cqw/cqh
+  permiten calcular en CSS el tamaño de presentación de la imagen.
+*/
+.viewport {
+  position: absolute;
+  inset: var(--space-5);
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+
+/*
+  Escalado de presentación "contain": la imagen cabe en el área visible
+  sin deformarse y nunca se amplía por encima de su tamaño real.
+  Renderer.js define --image-width (px) y --image-ratio (ancho / alto).
+  Esto solo cambia cómo se ve el canvas; su resolución interna no cambia.
+*/
+.stage {
+  --image-width: 0px;
+  --image-ratio: 1;
+
+  position: relative;
+  width: min(var(--image-width), 100cqw, calc(100cqh * var(--image-ratio)));
+  aspect-ratio: var(--image-ratio);
+  background-color: var(--checker-dark);
+  background-image: conic-gradient(
+    var(--checker-light) 25%,
+    var(--checker-dark) 0 50%,
+    var(--checker-light) 0 75%,
+    var(--checker-dark) 0
+  );
+  background-size: var(--checker-size) var(--checker-size);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+
+/* Ambas capas ocupan exactamente la caja del escenario */
+.layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.layer--image {
+  z-index: 1;
+}
+
+/* La capa de partículas va encima y no captura eventos del ratón */
+.layer--particles {
+  z-index: 2;
+  pointer-events: none;
+}
+
+.empty-state {
+  text-align: center;
+  color: var(--color-text-muted);
+  padding: var(--space-5);
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius);
+  max-width: 420px;
+}
+
+.empty-state__title {
+  margin: 0 0 var(--space-2);
+  font-size: 18px;
+  color: var(--color-text);
+}
+
+.empty-state__hint {
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+/* Indicador visual mientras se arrastra un archivo sobre la zona */
+.drop-overlay {
+  position: absolute;
+  inset: var(--space-2);
+  z-index: 10;
+  display: none;
+  place-items: center;
+  border: 2px dashed var(--color-accent);
+  border-radius: var(--radius);
+  background: rgb(76 141 255 / 0.12);
+  color: var(--color-text);
+  font-size: 18px;
+  pointer-events: none;
+}
+
+.workspace.is-dragover .drop-overlay {
+  display: grid;
+}
+
+/* --------------------------------------------------------------------------
+   Panel de controles
+   -------------------------------------------------------------------------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+}
+
+.panel__header {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.panel__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.panel__subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.panel__sections {
+  flex: 1;
+  overflow-y: auto;
+}
+
+/* Sección plegable genérica: Archivo, Color, Transformaciones, etc. */
+.section {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.section__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+  user-select: none;
+}
+
+.section__title::-webkit-details-marker {
+  display: none;
+}
+
+.section__title::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--color-text-muted);
+  border-bottom: 2px solid var(--color-text-muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s ease;
+}
+
+.section[open] > .section__title::before {
+  transform: rotate(45deg);
+}
+
+.section__title:hover {
+  background: var(--color-surface-raised);
+}
+
+.section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+/* --------------------------------------------------------------------------
+   Controles
+   -------------------------------------------------------------------------- */
+
+.button {
+  appearance: none;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--color-text-muted);
+}
+
+.button:focus-visible,
+.section__title:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.button--primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-contrast);
+}
+
+.button--primary:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+/* Ficha de datos de la imagen cargada */
+.info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.info dt {
+  color: var(--color-text-muted);
+}
+
+.info dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Mensajes de estado: carga, advertencias y errores */
+.status {
+  margin: 0;
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
+
+.status:empty {
+  display: none;
+}
+
+.status[data-tone="success"] { color: var(--color-success); }
+.status[data-tone="warning"] { color: var(--color-warning); }
+.status[data-tone="error"]   { color: var(--color-danger); }
+
+/* --------------------------------------------------------------------------
+   Pantallas angostas: el panel pasa debajo del lienzo
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 800px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(55vh, 1fr) auto;
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .panel {
+    border-left: none;
+    border-top: 1px solid var(--color-border);
+  }
+}
