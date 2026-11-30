@@ -1,0 +1,142 @@
+/**
+ * Pipeline no destructivo de operaciones.
+ *
+ * Estado: la imagen original (`source`, nunca se modifica) y una lista de
+ * operaciones con sus parámetros. El resultado se recalcula siempre desde
+ * `source`, nunca desde el resultado anterior, lo que evita acumular error
+ * de cuantización y permite modificar o quitar cualquier operación.
+ *
+ * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero todas las
+ * operaciones geométricas y después las de píxel (color y convolución),
+ * para que las coordenadas geométricas se refieran siempre al espacio de
+ * la imagen original. Dentro de cada etapa se respeta el orden en que el
+ * usuario agregó las operaciones.
+ */
+
+/** Etapas del pipeline. */
+export const OperationStage = Object.freeze({
+  GEOMETRY: 'geometry',
+  PIXEL: 'pixel',
+});
+
+/** Rango de cada etapa en el orden de aplicación. */
+const STAGE_RANK = Object.freeze({
+  [OperationStage.GEOMETRY]: 0,
+  [OperationStage.PIXEL]: 1,
+});
+
+/**
+ * @typedef {object} Operation
+ * @property {number} id Identificador único dentro del pipeline.
+ * @property {string} type Tipo de operación, p. ej. 'brightness'.
+ * @property {object} params Parámetros que recibe `fn`.
+ * @property {(buffer: import('./ImageBuffer.js').ImageBuffer, params: object) =>
+ *   import('./ImageBuffer.js').ImageBuffer} fn Función pura: recibe un buffer y devuelve uno nuevo.
+ * @property {string} stage Etapa, uno de OperationStage.
+ */
+
+export class Pipeline {
+  constructor() {
+    /** @type {import('./ImageBuffer.js').ImageBuffer|null} */
+    this.source = null;
+    /** @type {Operation[]} Operaciones en orden de inserción. */
+    this.operations = [];
+    this.nextId = 1;
+  }
+
+  /**
+   * Fija la imagen original y vacía la lista de operaciones: las
+   * operaciones de una imagen anterior (en particular las coordenadas de
+   * un recorte) no tienen sentido sobre otra imagen.
+   *
+   * @param {import('./ImageBuffer.js').ImageBuffer} buffer Imagen original.
+   */
+  setSource(buffer) {
+    this.source = buffer;
+    this.clear();
+  }
+
+  /**
+   * Agrega una operación al final de su etapa.
+   *
+   * @param {Omit<Operation, 'id'>} operation Operación sin identificador.
+   * @returns {number} Identificador asignado.
+   */
+  addOperation({ type, params, fn, stage }) {
+    if (!(stage in STAGE_RANK)) {
+      throw new RangeError(`Etapa desconocida: ${stage}`);
+    }
+    const id = this.nextId++;
+    this.operations.push({ id, type, params: { ...params }, fn, stage });
+    return id;
+  }
+
+  /**
+   * Quita una operación de la lista.
+   *
+   * @param {number} id Identificador de la operación.
+   * @returns {boolean} true si existía y se quitó.
+   */
+  removeOperation(id) {
+    const index = this.operations.findIndex((operation) => operation.id === id);
+    if (index === -1) {
+      return false;
+    }
+    this.operations.splice(index, 1);
+    return true;
+  }
+
+  /**
+   * Modifica parámetros de una operación existente sin cambiar su
+   * posición en la lista. Los parámetros no mencionados se conservan.
+   *
+   * @param {number} id Identificador de la operación.
+   * @param {object} params Parámetros nuevos.
+   * @returns {boolean} true si la operación existía.
+   */
+  updateOperation(id, params) {
+    const operation = this.operations.find((candidate) => candidate.id === id);
+    if (!operation) {
+      return false;
+    }
+    operation.params = { ...operation.params, ...params };
+    return true;
+  }
+
+  /** Quita todas las operaciones; la imagen original se conserva. */
+  clear() {
+    this.operations = [];
+  }
+
+  /**
+   * Operaciones en el orden en que se aplican: ordenadas por etapa y,
+   * dentro de cada etapa, por orden de inserción (el ordenamiento de
+   * Array.prototype.sort es estable desde ES2019).
+   *
+   * @returns {Operation[]} Copia ordenada de la lista.
+   */
+  orderedOperations() {
+    return [...this.operations].sort((a, b) => STAGE_RANK[a.stage] - STAGE_RANK[b.stage]);
+  }
+
+  /**
+   * Recalcula el resultado desde la imagen original:
+   *
+   *   resultado = fₙ(… f₂(f₁(copia(source))) …)
+   *
+   * Se parte de una copia para que la imagen original quede protegida
+   * aunque una operación modificara su entrada por error.
+   *
+   * @returns {import('./ImageBuffer.js').ImageBuffer} Buffer resultante.
+   */
+  apply() {
+    if (!this.source) {
+      throw new Error('El pipeline no tiene imagen de origen.');
+    }
+    let result = this.source.clone();
+    for (const operation of this.orderedOperations()) {
+      result = operation.fn(result, operation.params);
+    }
+    return result;
+  }
+}
