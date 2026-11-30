@@ -24,6 +24,15 @@ export const ADJUSTMENT_RANGE = Object.freeze({ min: -255, max: 255 });
 /** Rango admitido de niveles por canal en la posterización. */
 export const POSTERIZE_RANGE = Object.freeze({ min: 2, max: CHANNEL_LEVELS });
 
+/** Rango admitido para el ajuste de saturación, en porcentaje. */
+export const SATURATION_RANGE = Object.freeze({ min: -100, max: 100 });
+
+/** Amplitud en grados de cada sector del hexágono de matiz HSV. */
+const HUE_SECTOR_DEGREES = 60;
+
+/** Vuelta completa del matiz, en grados. */
+const FULL_TURN_DEGREES = 360;
+
 /** Coeficientes de luminancia ITU-R BT.601 (video de definición estándar). */
 export const LUMA_BT601 = Object.freeze({ r: 0.299, g: 0.587, b: 0.114 });
 
@@ -297,4 +306,121 @@ export function posterize(buffer, { levels }) {
   const n = clamp(Math.round(levels), POSTERIZE_RANGE.min, POSTERIZE_RANGE.max);
   const step = CHANNEL_MAX / (n - 1);
   return applyChannelLut(buffer, buildChannelLut((value) => Math.round(value / step) * step));
+}
+
+/**
+ * Conversión del modelo RGB al modelo HSV (matiz, saturación, valor).
+ * HSV reorganiza el cubo RGB como un cono hexagonal: V es el canal
+ * máximo, S la proporción de croma respecto a V, y H el ángulo dentro
+ * del hexágono de colores.
+ *
+ * Fórmulas, con R, G, B normalizados a [0, 1]:
+ *   M = max(R, G, B),  m = min(R, G, B),  Δ = M − m
+ *   V = M
+ *   S = Δ / M  (0 si M = 0)
+ *   H = 60° · ((G − B) / Δ mod 6)   si M = R
+ *   H = 60° · ((B − R) / Δ + 2)     si M = G
+ *   H = 60° · ((R − G) / Δ + 4)     si M = B
+ *   H = 0                           si Δ = 0 (gris, matiz indefinido)
+ *
+ * @param {number} r Canal rojo en [0, 255].
+ * @param {number} g Canal verde en [0, 255].
+ * @param {number} b Canal azul en [0, 255].
+ * @returns {{h: number, s: number, v: number}} H en [0, 360), S y V en [0, 1].
+ */
+export function rgbToHsv(r, g, b) {
+  const rn = r / CHANNEL_MAX;
+  const gn = g / CHANNEL_MAX;
+  const bn = b / CHANNEL_MAX;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+
+  let h = 0;
+  if (delta > 0) {
+    if (max === rn) {
+      h = HUE_SECTOR_DEGREES * (((gn - bn) / delta) % 6);
+    } else if (max === gn) {
+      h = HUE_SECTOR_DEGREES * ((bn - rn) / delta + 2);
+    } else {
+      h = HUE_SECTOR_DEGREES * ((rn - gn) / delta + 4);
+    }
+    if (h < 0) {
+      h += FULL_TURN_DEGREES;
+    }
+  }
+  const s = max === 0 ? 0 : delta / max;
+  return { h, s, v: max };
+}
+
+/**
+ * Conversión inversa de HSV a RGB.
+ *
+ * Fórmulas:
+ *   C = V · S                         (croma)
+ *   H' = H / 60°                      (sector del hexágono, 0..5)
+ *   X = C · (1 − |H' mod 2 − 1|)      (componente intermedia)
+ *   m = V − C                         (desplazamiento para igualar el valor)
+ *   (R1, G1, B1) según el sector: (C,X,0) (X,C,0) (0,C,X) (0,X,C) (X,0,C) (C,0,X)
+ *   (R, G, B) = (R1 + m, G1 + m, B1 + m) · 255
+ *
+ * @param {number} h Matiz en grados, [0, 360).
+ * @param {number} s Saturación en [0, 1].
+ * @param {number} v Valor en [0, 1].
+ * @returns {{r: number, g: number, b: number}} Canales reales en [0, 255], sin redondear.
+ */
+export function hsvToRgb(h, s, v) {
+  const chroma = v * s;
+  const sector = h / HUE_SECTOR_DEGREES;
+  const x = chroma * (1 - Math.abs((sector % 2) - 1));
+  const m = v - chroma;
+
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  switch (Math.floor(sector) % 6) {
+    case 0: r1 = chroma; g1 = x; break;
+    case 1: r1 = x; g1 = chroma; break;
+    case 2: g1 = chroma; b1 = x; break;
+    case 3: g1 = x; b1 = chroma; break;
+    case 4: r1 = x; b1 = chroma; break;
+    default: r1 = chroma; b1 = x; break;
+  }
+  return {
+    r: (r1 + m) * CHANNEL_MAX,
+    g: (g1 + m) * CHANNEL_MAX,
+    b: (b1 + m) * CHANNEL_MAX,
+  };
+}
+
+/**
+ * Saturación: convierte cada píxel a HSV, escala el canal S y vuelve a
+ * RGB. El matiz y el valor no cambian. Con −100 % la imagen queda sin
+ * croma (R = G = B = V); con +100 % la saturación se duplica, acotada a 1.
+ *
+ * Fórmulas:
+ *   (H, S, V) = rgbToHsv(R, G, B)
+ *   S' = clamp(S · (1 + p/100), 0, 1),  p ∈ [−100, 100]
+ *   (R', G', B') = hsvToRgb(H, S', V)
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {{amount: number}} params `amount` es el porcentaje p.
+ * @returns {ImageBuffer}
+ */
+export function saturation(buffer, { amount }) {
+  const percent = clamp(amount, SATURATION_RANGE.min, SATURATION_RANGE.max);
+  const factor = 1 + percent / 100;
+  const source = buffer.data;
+  const output = createOutput(buffer);
+  const target = output.data;
+
+  for (let i = 0; i < source.length; i += CHANNELS) {
+    const { h, s, v } = rgbToHsv(source[i], source[i + 1], source[i + 2]);
+    const { r, g, b } = hsvToRgb(h, clamp(s * factor, 0, 1), v);
+    target[i] = clampByte(r);
+    target[i + 1] = clampByte(g);
+    target[i + 2] = clampByte(b);
+    target[i + 3] = source[i + 3];
+  }
+  return output;
 }
