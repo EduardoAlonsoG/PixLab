@@ -249,6 +249,74 @@ test('Pipeline: updateOperation conserva la posición y quitar restituye el orig
     samePixels(pixelsOf(pipeline.apply()), [[100, 100, 100, 255]]);
 });
 
+// --- No destructividad: ida y vuelta ----------------------------------------
+
+/**
+ * Buffer de 64×64 con ruido pseudoaleatorio reproducible y alfa variable:
+ * 4096 colores distintos, incluidos valores extremos que se acotan.
+ *
+ * @returns {ImageBuffer}
+ */
+function noise() {
+  const buffer = new ImageBuffer(64, 64);
+  let seed = 7;
+  for (let i = 0; i < buffer.data.length; i++) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    buffer.data[i] = seed >>> 24;
+  }
+  return buffer;
+}
+
+/**
+ * Lleva un parámetro a un valor extremo, recalcula, lo devuelve a su
+ * neutro y compara el resultado con la imagen original byte a byte.
+ *
+ * @param {string} type Tipo de operación.
+ * @param {Function} fn Filtro.
+ * @param {string} param Nombre del parámetro.
+ * @param {number[]} path Valores sucesivos del parámetro; el último es el neutro.
+ * @returns {boolean}
+ */
+function roundTrip(type, fn, param, path) {
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  const id = pipeline.addOperation({ type, params: { [param]: path[0] }, fn, stage: OperationStage.PIXEL });
+  for (const value of path) {
+    pipeline.updateOperation(id, { [param]: value });
+    pipeline.apply();
+  }
+  const result = pipeline.apply();
+  return result.data.every((value, i) => value === pipeline.source.data[i]);
+}
+
+test('Ida y vuelta: brillo +200 → −120 → 0 recupera el original exacto', () =>
+  roundTrip('brightness', brightness, 'amount', [200, -120, 0]));
+
+test('Ida y vuelta: contraste +200 → −255 → 0 recupera el original exacto', () =>
+  roundTrip('contrast', contrast, 'amount', [200, -255, 0]));
+
+test('Ida y vuelta: saturación +100 → −100 → 0 recupera el original exacto', () =>
+  roundTrip('saturation', saturation, 'amount', [100, -100, 0]));
+
+test('Ida y vuelta: posterización 2 → 256 niveles recupera el original exacto', () =>
+  roundTrip('posterize', posterize, 'levels', [2, 256]));
+
+test('Ida y vuelta: quitar cinco operaciones encadenadas recupera el original exacto', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  const ids = [
+    pipeline.addOperation({ type: 'brightness', params: { amount: 180 }, fn: brightness, stage: OperationStage.PIXEL }),
+    pipeline.addOperation({ type: 'grayscale', params: { standard: 'average' }, fn: grayscale, stage: OperationStage.PIXEL }),
+    pipeline.addOperation({ type: 'sepia', params: {}, fn: sepia, stage: OperationStage.PIXEL }),
+    pipeline.addOperation({ type: 'threshold', params: { level: 90 }, fn: threshold, stage: OperationStage.PIXEL }),
+    pipeline.addOperation({ type: 'invert', params: {}, fn: invert, stage: OperationStage.PIXEL }),
+  ];
+  pipeline.apply();
+  ids.forEach((id) => pipeline.removeOperation(id));
+  const result = pipeline.apply();
+  return result.data.every((value, i) => value === pipeline.source.data[i]);
+});
+
 // --- Reporte -----------------------------------------------------------------
 
 const failed = results.filter((result) => !result.passed).length;
