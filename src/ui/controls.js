@@ -234,6 +234,7 @@ export const CONVOLUTION_FILTERS = Object.freeze([
 /** Texto que describe cada tipo de operación en la lista. */
 const OPERATION_LABELS = Object.freeze({
   crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
+  perspective: () => 'Corrección de perspectiva (homografía)',
   lighting: describeLighting,
   toneCurve: describeToneCurve,
   noise: describeNoise,

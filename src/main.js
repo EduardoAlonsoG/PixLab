@@ -27,7 +27,8 @@ import { DEFAULT_LIGHTING, ShadingModel, shade } from './lighting/phong.js';
 import { ParticleSystem } from './particles/ParticleSystem.js';
 import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
-import { downsampleBox } from './transforms/sampling.js';
+import { IDENTITY_CORNERS, isIdentityPerspective, rectifyPerspective } from './transforms/homography.js';
+import { Interpolation, downsampleBox } from './transforms/sampling.js';
 import {
   BLUR_SLIDER,
   COLOR_SLIDERS,
@@ -46,6 +47,7 @@ import { CropTool } from './ui/cropTool.js';
 import { HistogramView, computeHistogram } from './ui/histogram.js';
 import { LightTool } from './ui/lightTool.js';
 import { OverlayLayer } from './ui/overlay.js';
+import { PerspectiveTool } from './ui/perspectiveTool.js';
 import {
   ExportFormat,
   LARGE_IMAGE_SIDE,
@@ -74,8 +76,9 @@ const PIXEL_OPERATIONS = Object.freeze({
   sobel,
 });
 
-/** Claves de las operaciones únicas de la etapa geométrica. */
+/** Claves de las operaciones únicas de las etapas geométricas. */
 const CROP_KEY = 'crop';
+const PERSPECTIVE_KEY = 'perspective';
 const TRANSFORM_KEY = 'transform';
 
 /** Clave de la operación única de iluminación. */
@@ -110,7 +113,10 @@ const EXPORT_BACKGROUND = Object.freeze([255, 255, 255]);
 const EXPORT_SUFFIX = '-pixlab';
 
 /** Etapas que se omiten mientras se selecciona el recorte: se elige sobre la imagen original. */
-const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage.GEOMETRY]);
+const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage.PERSPECTIVE, OperationStage.GEOMETRY]);
+
+/** Etapas que se omiten mientras se marcan las esquinas de la perspectiva: se eligen sobre la imagen recortada. */
+const PERSPECTIVE_PREVIEW_EXCLUDED = Object.freeze([OperationStage.PERSPECTIVE, OperationStage.GEOMETRY]);
 
 const elements = {
   dropZone: document.getElementById('drop-zone'),
@@ -133,6 +139,11 @@ const elements = {
   cropConfirm: document.getElementById('crop-confirm'),
   cropCancel: document.getElementById('crop-cancel'),
   cropSize: document.getElementById('crop-size'),
+  perspectiveStart: document.getElementById('perspective-start'),
+  perspectiveActions: document.getElementById('perspective-actions'),
+  perspectiveConfirm: document.getElementById('perspective-confirm'),
+  perspectiveCancel: document.getElementById('perspective-cancel'),
+  perspectiveReset: document.getElementById('perspective-reset'),
   zoomBar: document.getElementById('zoom-bar'),
   zoomValue: document.getElementById('zoom-value'),
   zoomIn: document.getElementById('zoom-in'),
@@ -205,6 +216,8 @@ const overlay = new OverlayLayer({
   stage: elements.stage,
 });
 
+const perspectiveTool = new PerspectiveTool({ stage: elements.stage, overlay });
+
 const cropTool = new CropTool({ stage: elements.stage, overlay }, (rect) => {
   elements.cropConfirm.disabled = !rect;
   elements.cropSize.textContent = rect ? `${rect.width} × ${rect.height} px desde (${rect.x}, ${rect.y})` : 'ninguna';
@@ -265,7 +278,12 @@ function render() {
   const operations = pipeline.orderedOperations();
   renderOperationList(elements.operationList, operations, removeOperation);
 
-  const excludeStages = cropTool.active ? CROP_PREVIEW_EXCLUDED : [];
+  let excludeStages = [];
+  if (cropTool.active) {
+    excludeStages = CROP_PREVIEW_EXCLUDED;
+  } else if (perspectiveTool.active) {
+    excludeStages = PERSPECTIVE_PREVIEW_EXCLUDED;
+  }
   const preview = shouldPreview();
   const { width, height } = pipeline.source;
   const memoize = preview || width * height <= MEMO_MAX_PIXELS;
@@ -452,7 +470,7 @@ function resetControl(key) {
     curveControls.reset();
   } else if (key === NOISE_KEY) {
     noiseControls.reset();
-  } else if (key !== CROP_KEY) {
+  } else if (key !== CROP_KEY && key !== PERSPECTIVE_KEY) {
     colorControls.display(key, null);
     convolutionControls.display(key, null);
   }
@@ -481,7 +499,11 @@ function removeOperation(id) {
  * geométricas y, si ya había un recorte, se muestra como selección inicial.
  */
 function startCrop() {
-  // La guía de recorte y el manejador de la luz comparten la capa de interfaz
+  // La guía de recorte, las esquinas de la perspectiva y el manejador de la
+  // luz comparten la capa de interfaz: solo uno a la vez
+  if (perspectiveTool.active) {
+    finishPerspective();
+  }
   if (lightTool.active) {
     lightTool.stop();
   }
@@ -517,11 +539,64 @@ function confirmCrop() {
   finishCrop();
 }
 
-/** Quita todas las operaciones y devuelve los controles a su estado inicial. */
-function resetOperations() {
+/**
+ * Entra al modo de perspectiva: la imagen se muestra recortada pero sin
+ * perspectiva ni transformación afín, y las esquinas parten de la
+ * corrección actual o de las esquinas de la imagen.
+ */
+function startPerspective() {
   if (cropTool.active) {
     finishCrop();
   }
+  if (lightTool.active) {
+    lightTool.stop();
+  }
+  const id = controlOperations.get(PERSPECTIVE_KEY);
+  const current = pipeline.orderedOperations().find((operation) => operation.id === id);
+  perspectiveTool.start(current?.params.corners ?? null);
+  elements.perspectiveStart.hidden = true;
+  elements.perspectiveActions.hidden = false;
+  scheduleRender();
+}
+
+/** Sale del modo de perspectiva sin cambiar el pipeline. */
+function finishPerspective() {
+  perspectiveTool.stop();
+  elements.perspectiveStart.hidden = false;
+  elements.perspectiveActions.hidden = true;
+  updateLightTool();
+  scheduleRender();
+}
+
+/**
+ * Aplica las esquinas como operación de perspectiva. Las esquinas de la
+ * imagen completa equivalen a no corregir, así que quitan la operación.
+ * Se interpola siempre con bilineal: la rectificación amplía la zona
+ * lejana y el vecino más cercano la mostraría en bloques.
+ */
+function confirmPerspective() {
+  const params = { corners: perspectiveTool.corners, interpolation: Interpolation.BILINEAR };
+  syncOperation(PERSPECTIVE_KEY, isIdentityPerspective(params) ? null : params, {
+    type: PERSPECTIVE_KEY,
+    fn: rectifyPerspective,
+    stage: OperationStage.PERSPECTIVE,
+  });
+  finishPerspective();
+}
+
+/** Cierra la herramienta de recorte o de perspectiva que esté abierta. */
+function finishTools() {
+  if (cropTool.active) {
+    finishCrop();
+  }
+  if (perspectiveTool.active) {
+    finishPerspective();
+  }
+}
+
+/** Quita todas las operaciones y devuelve los controles a su estado inicial. */
+function resetOperations() {
+  finishTools();
   pipeline.clear();
   controlOperations.clear();
   colorControls.resetAll();
@@ -656,7 +731,8 @@ function syncLighting() {
  * depende de la luz).
  */
 function updateLightTool() {
-  const visible = lightingModel !== null && !cropTool.active && lightingModel.model !== ShadingModel.NORMALS;
+  const visible = lightingModel !== null && !cropTool.active && !perspectiveTool.active &&
+    lightingModel.model !== ShadingModel.NORMALS;
   if (visible && !lightTool.active) {
     lightTool.start(lightPosition);
   } else if (!visible && lightTool.active) {
@@ -737,6 +813,7 @@ const transformControls = createTransformControls({
 const OPERATION_FUNCTIONS = Object.freeze({
   ...PIXEL_OPERATIONS,
   [CROP_KEY]: cropBuffer,
+  [PERSPECTIVE_KEY]: rectifyPerspective,
   [TRANSFORM_KEY]: transformBuffer,
   [LIGHTING_KEY]: shade,
   [TONE_CURVE_KEY]: applyToneCurve,
@@ -751,9 +828,7 @@ const OPERATION_FUNCTIONS = Object.freeze({
  * @param {string} state Estado serializado por serializeState().
  */
 function restoreState(state) {
-  if (cropTool.active) {
-    finishCrop();
-  }
+  finishTools();
   const operations = JSON.parse(state);
   pipeline.restore(operations, (type) => OPERATION_FUNCTIONS[type]);
   controlOperations.clear();
@@ -829,9 +904,7 @@ async function handleFile(file) {
     const sourceBuffer = ImageBuffer.fromImageElement(image);
     sourceName = file.name.replace(/\.[^.]+$/, '');
     particles.clear();
-    if (cropTool.active) {
-      finishCrop();
-    }
+    finishTools();
     pipeline.setSource(sourceBuffer);
     previewFactor = Math.ceil(Math.max(sourceBuffer.width, sourceBuffer.height) / PREVIEW_MAX_SIDE);
     previewSource = previewFactor > 1 ? downsampleBox(sourceBuffer, previewFactor) : null;
@@ -877,15 +950,19 @@ bindFilePicker(elements.openButton, elements.fileInput, handleFile);
 bindDropZone(elements.dropZone, handleFile);
 elements.resetButton.addEventListener('click', resetOperations);
 elements.undoButton.addEventListener('click', undo);
+elements.redoButton.addEventListener('click', redo);
 elements.histogramSection.addEventListener('toggle', () => {
   if (elements.histogramSection.open && lastResult) {
     histogramView.draw(computeHistogram(lastResult));
   }
 });
-elements.redoButton.addEventListener('click', redo);
 elements.cropStart.addEventListener('click', startCrop);
 elements.cropConfirm.addEventListener('click', confirmCrop);
 elements.cropCancel.addEventListener('click', finishCrop);
+elements.perspectiveStart.addEventListener('click', startPerspective);
+elements.perspectiveConfirm.addEventListener('click', confirmPerspective);
+elements.perspectiveCancel.addEventListener('click', finishPerspective);
+elements.perspectiveReset.addEventListener('click', () => perspectiveTool.setCorners(IDENTITY_CORNERS));
 elements.zoomIn.addEventListener('click', () => setZoom(renderer.nextZoomLevel(1)));
 elements.zoomOut.addEventListener('click', () => setZoom(renderer.nextZoomLevel(-1)));
 elements.zoomActual.addEventListener('click', () => setZoom(1));
@@ -909,14 +986,17 @@ elements.editingControls.addEventListener('change', (event) => {
   }
 }, true);
 
-// Atajos: Enter y Esc en la herramienta de recorte; Ctrl+Z deshace y Ctrl+Y o Ctrl+Mayús+Z rehacen
+// Atajos: Enter aplica y Esc cancela el recorte o la perspectiva; Ctrl+Z deshace y Ctrl+Y o Ctrl+Mayús+Z rehacen
 document.addEventListener('keydown', (event) => {
-  if (cropTool.active) {
+  const tool = cropTool.active
+    ? { confirm: confirmCrop, cancel: finishCrop }
+    : perspectiveTool.active ? { confirm: confirmPerspective, cancel: finishPerspective } : null;
+  if (tool) {
     if (event.key === 'Enter') {
       event.preventDefault();
-      confirmCrop();
+      tool.confirm();
     } else if (event.key === 'Escape') {
-      finishCrop();
+      tool.cancel();
     }
     return;
   }
