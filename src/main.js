@@ -20,6 +20,7 @@ import {
   threshold,
 } from './filters/color.js';
 import { applyKernel, gaussianBlur, sobel } from './filters/convolution.js';
+import { DEFAULT_LIGHTING, ShadingModel, shade } from './lighting/phong.js';
 import { ParticleSystem } from './particles/ParticleSystem.js';
 import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
@@ -28,11 +29,13 @@ import {
   createColorControls,
   createConvolutionControls,
   createExportControls,
+  createLightingControls,
   createParticleControls,
   createTransformControls,
   renderOperationList,
 } from './ui/controls.js';
 import { CropTool } from './ui/cropTool.js';
+import { LightTool } from './ui/lightTool.js';
 import { OverlayLayer } from './ui/overlay.js';
 import {
   ExportFormat,
@@ -66,6 +69,9 @@ const PIXEL_OPERATIONS = Object.freeze({
 const CROP_KEY = 'crop';
 const TRANSFORM_KEY = 'transform';
 
+/** Clave de la operación única de iluminación. */
+const LIGHTING_KEY = 'lighting';
+
 /**
  * Previsualización reducida (CLAUDE.md, sección 4.6): mientras se arrastra
  * un deslizador, si el último cálculo completo excedió el presupuesto de
@@ -74,6 +80,13 @@ const TRANSFORM_KEY = 'transform';
  */
 const PREVIEW_MAX_SIDE = 1024;
 const PREVIEW_BUDGET_MS = 50;
+
+/**
+ * Hasta este número de píxeles se memoriza el prefijo del pipeline también a
+ * resolución completa (8 MB por resultado intermedio); por encima, solo en
+ * la vista previa reducida.
+ */
+const MEMO_MAX_PIXELS = 2_100_000;
 
 /** Fondo con el que se aplana la transparencia al exportar en un formato sin alfa (JPG). */
 const EXPORT_BACKGROUND = Object.freeze([255, 255, 255]);
@@ -225,9 +238,11 @@ function render() {
 
   const excludeStages = cropTool.active ? CROP_PREVIEW_EXCLUDED : [];
   const preview = shouldPreview();
+  const { width, height } = pipeline.source;
+  const memoize = preview || width * height <= MEMO_MAX_PIXELS;
   const options = preview
-    ? { excludeStages, source: previewSource, scale: 1 / previewFactor }
-    : { excludeStages };
+    ? { excludeStages, source: previewSource, scale: 1 / previewFactor, memoize }
+    : { excludeStages, memoize };
   let measured;
   try {
     measured = measure(() => pipeline.apply(options));
@@ -357,6 +372,8 @@ function handleTransformChange(params) {
 function resetControl(key) {
   if (key === TRANSFORM_KEY) {
     transformControls.reset();
+  } else if (key === LIGHTING_KEY) {
+    resetLighting();
   } else if (key !== CROP_KEY) {
     colorControls.resetControl(key);
     convolutionControls.resetControl(key);
@@ -385,6 +402,10 @@ function removeOperation(id) {
  * geométricas y, si ya había un recorte, se muestra como selección inicial.
  */
 function startCrop() {
+  // La guía de recorte y el manejador de la luz comparten la capa de interfaz
+  if (lightTool.active) {
+    lightTool.stop();
+  }
   const cropId = controlOperations.get(CROP_KEY);
   const current = pipeline.orderedOperations().find((operation) => operation.id === cropId);
   cropTool.start(pipeline.source.width, pipeline.source.height, current?.params ?? null);
@@ -398,6 +419,7 @@ function finishCrop() {
   cropTool.stop();
   elements.cropStart.hidden = false;
   elements.cropActions.hidden = true;
+  updateLightTool();
   scheduleRender();
 }
 
@@ -426,6 +448,7 @@ function resetOperations() {
   colorControls.resetAll();
   convolutionControls.resetAll();
   transformControls.reset();
+  resetLighting();
   scheduleRender();
 }
 
@@ -528,6 +551,66 @@ createExportControls({
   onExport: exportResult,
 });
 
+/** Posición relativa de la luz (0 a 1) y parámetros del modelo, o null si está desactivada. */
+let lightPosition = { x: DEFAULT_LIGHTING.lightX, y: DEFAULT_LIGHTING.lightY };
+let lightingModel = null;
+
+/**
+ * Sincroniza la operación de iluminación con el modelo y la posición de
+ * la luz, y muestra u oculta su manejador.
+ */
+function syncLighting() {
+  const params = lightingModel
+    ? { ...DEFAULT_LIGHTING, ...lightingModel, lightX: lightPosition.x, lightY: lightPosition.y }
+    : null;
+  syncOperation(LIGHTING_KEY, params, { type: LIGHTING_KEY, fn: shade, stage: OperationStage.PIXEL });
+  updateLightTool();
+}
+
+/**
+ * El manejador de la luz se muestra mientras la iluminación esté activa,
+ * no se esté recortando y el modo no sea el mapa de normales (que no
+ * depende de la luz).
+ */
+function updateLightTool() {
+  const visible = lightingModel !== null && !cropTool.active && lightingModel.model !== ShadingModel.NORMALS;
+  if (visible && !lightTool.active) {
+    lightTool.start(lightPosition);
+  } else if (!visible && lightTool.active) {
+    lightTool.stop();
+  }
+}
+
+/** Desactiva la iluminación y devuelve sus controles al estado inicial. */
+function resetLighting() {
+  lightingControls.reset();
+  lightingModel = null;
+  lightPosition = { x: DEFAULT_LIGHTING.lightX, y: DEFAULT_LIGHTING.lightY };
+  updateLightTool();
+}
+
+const lightTool = new LightTool({ stage: elements.stage, overlay }, {
+  onMove: (x, y) => {
+    lightPosition = { x, y };
+    syncLighting();
+  },
+  onDragStart: () => {
+    interacting = true;
+  },
+  onDragEnd: () => {
+    interacting = false;
+    scheduleRender();
+  },
+});
+
+const lightingControls = createLightingControls({
+  container: document.getElementById('lighting-controls'),
+  onChange: (params) => {
+    lightingModel = params;
+    syncLighting();
+  },
+});
+
 const transformControls = createTransformControls({
   container: document.getElementById('transform-controls'),
   onChange: handleTransformChange,
@@ -570,6 +653,7 @@ async function handleFile(file) {
     colorControls.resetAll();
     convolutionControls.resetAll();
     transformControls.reset();
+    resetLighting();
     renderFailed = false;
     render();
 
