@@ -20,6 +20,29 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import { clampCropRect, cropBuffer } from '../src/transforms/crop.js';
+import {
+  IDENTITY_TRANSFORM,
+  MAX_OUTPUT_PIXELS,
+  applyAffine,
+  boundingBox,
+  buildTransformMatrix,
+  isIdentityTransform,
+  transformBuffer,
+} from '../src/transforms/geometry.js';
+import {
+  applyToPoint,
+  compose,
+  degreesToRadians,
+  identity,
+  invert as invertMatrix,
+  multiply,
+  rotate,
+  scale,
+  shear,
+  translate,
+} from '../src/transforms/matrix.js';
+import { Interpolation, sampleBilinear } from '../src/transforms/sampling.js';
 
 const results = [];
 
@@ -315,6 +338,204 @@ test('Ida y vuelta: quitar cinco operaciones encadenadas recupera el original ex
   ids.forEach((id) => pipeline.removeOperation(id));
   const result = pipeline.apply();
   return result.data.every((value, i) => value === pipeline.source.data[i]);
+});
+
+// --- Matrices homogéneas -----------------------------------------------------
+
+/**
+ * Compara dos matrices con tolerancia de punto flotante.
+ *
+ * @param {number[]} a
+ * @param {number[]} b
+ * @returns {boolean}
+ */
+function sameMatrix(a, b) {
+  return a.every((value, i) => Math.abs(value - b[i]) < 1e-9);
+}
+
+test('Matriz: I · M = M', () => {
+  const m = compose(translate(3, -2), rotate(0.7), scale(2, 0.5));
+  return sameMatrix(multiply(identity(), m), m);
+});
+
+test('Matriz: M · M⁻¹ = I para una composición con sesgado', () => {
+  const m = compose(translate(40, 25), rotate(degreesToRadians(30)), shear(0.4, -0.2), scale(-1.5, 0.8));
+  return sameMatrix(multiply(m, invertMatrix(m)), identity());
+});
+
+test('Matriz: traslación de (2, 3) por (10, −5) → (12, −2)', () => {
+  const { x, y } = applyToPoint(translate(10, -5), 2, 3);
+  return x === 12 && y === -2;
+});
+
+test('Matriz: rotar 90° lleva (1, 0) a (0, 1): sentido horario con el eje y hacia abajo', () => {
+  const { x, y } = applyToPoint(rotate(degreesToRadians(90)), 1, 0);
+  return Math.abs(x) < 1e-12 && Math.abs(y - 1) < 1e-12;
+});
+
+test('Matriz: compose(A, B) aplica primero B (escalar y luego trasladar)', () => {
+  const { x, y } = applyToPoint(compose(translate(10, 0), scale(2, 2)), 1, 1);
+  return x === 12 && y === 2;
+});
+
+test('Matriz: invertir una matriz singular lanza un error', () => {
+  try {
+    invertMatrix(scale(0, 1));
+    return false;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
+});
+
+// --- Transformaciones geométricas --------------------------------------------
+
+/**
+ * Imagen de 3×2 con un color distinto por píxel: rojo = 10·x, verde = 10·y.
+ *
+ * @returns {ImageBuffer}
+ */
+function grid3x2() {
+  const buffer = new ImageBuffer(3, 2);
+  for (let y = 0; y < 2; y++) {
+    for (let x = 0; x < 3; x++) {
+      buffer.setPixel(x, y, 10 * x, 10 * y, 99, 255);
+    }
+  }
+  return buffer;
+}
+
+test('Transformación identidad: copia exacta con ambos métodos (en píxeles con A = 0 solo importa el alfa)', () => {
+  const source = noise();
+  return [Interpolation.NEAREST, Interpolation.BILINEAR].every((method) => {
+    const result = applyAffine(source, identity(), method);
+    const s = source.data;
+    const r = result.data;
+    for (let i = 0; i < s.length; i += 4) {
+      // El color de un píxel totalmente transparente no es visible: el muestreo premultiplicado lo deja en 0
+      const colorMatches = s[i + 3] === 0 || (r[i] === s[i] && r[i + 1] === s[i + 1] && r[i + 2] === s[i + 2]);
+      if (!colorMatches || r[i + 3] !== s[i + 3]) {
+        return false;
+      }
+    }
+    return result.width === source.width && result.height === source.height;
+  });
+});
+
+test('isIdentityTransform: 360° y valores por omisión son identidad; 1° no', () =>
+  isIdentityTransform(IDENTITY_TRANSFORM) &&
+  isIdentityTransform({ ...IDENTITY_TRANSFORM, rotation: 360 }) &&
+  !isIdentityTransform({ ...IDENTITY_TRANSFORM, rotation: 1 }));
+
+test('Rotación 90°: 3×2 → 2×3 y destino(x, y) = origen(y, alto − 1 − x), ambos métodos', () => {
+  const source = grid3x2();
+  return [Interpolation.NEAREST, Interpolation.BILINEAR].every((interpolation) => {
+    const result = transformBuffer(source, { ...IDENTITY_TRANSFORM, rotation: 90, interpolation });
+    if (result.width !== 2 || result.height !== 3) {
+      return false;
+    }
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 2; x++) {
+        const got = result.getPixel(x, y);
+        const expected = source.getPixel(y, 1 - x);
+        if (got.r !== expected.r || got.g !== expected.g || got.a !== 255) {
+          return false;
+        }
+      }
+    }
+    return true;
+  });
+});
+
+test('Reflexión horizontal: destino(x, y) = origen(ancho − 1 − x, y)', () => {
+  const source = grid3x2();
+  const result = transformBuffer(source, { ...IDENTITY_TRANSFORM, flipX: true, interpolation: Interpolation.NEAREST });
+  return result.getPixel(0, 0).r === 20 && result.getPixel(2, 1).r === 0 && result.getPixel(2, 1).g === 10;
+});
+
+test('Rectángulo contenedor de 100×50 rotado 30°: ⌈100·cos30 + 50·sin30⌉ × ⌈100·sin30 + 50·cos30⌉ = 112 × 94', () => {
+  const box = boundingBox(buildTransformMatrix(100, 50, { ...IDENTITY_TRANSFORM, rotation: 30 }), 100, 50);
+  return box.width === 112 && box.height === 94;
+});
+
+test('Sesgado X 0.5 de 100×50: ancho 100 + 0.5·50 = 125, alto 50', () => {
+  const box = boundingBox(buildTransformMatrix(100, 50, { ...IDENTITY_TRANSFORM, shearX: 0.5 }), 100, 50);
+  return box.width === 125 && box.height === 50;
+});
+
+test('Escala 2× con vecino más cercano replica cada píxel en un bloque 2×2', () => {
+  const source = row([[10, 0, 0, 255], [200, 0, 0, 255]]);
+  const result = transformBuffer(source, { ...IDENTITY_TRANSFORM, scaleX: 2, scaleY: 2, interpolation: Interpolation.NEAREST });
+  const reds = pixelsOf(result).map((pixel) => pixel[0]);
+  return result.width === 4 && result.height === 2 && reds.join() === '10,10,200,200,10,10,200,200';
+});
+
+test('Bilineal: a medio camino entre 0 y 200 da 100', () => {
+  const source = row([[0, 0, 0, 255], [200, 0, 0, 255]]);
+  const target = new Uint8ClampedArray(4);
+  sampleBilinear(source, 0.5, 0, target, 0);
+  return target[0] === 100 && target[3] === 255;
+});
+
+test('Bilineal con alfa premultiplicado: un vecino transparente no oscurece el color', () => {
+  const source = row([[255, 0, 0, 255], [0, 0, 0, 0]]);
+  const target = new Uint8ClampedArray(4);
+  sampleBilinear(source, 0.5, 0, target, 0);
+  // Sin premultiplicar daría R = 128 (rojo oscurecido); premultiplicado conserva R = 255
+  return target[0] === 255 && target[3] === 128;
+});
+
+test('Las esquinas que quedan fuera de la imagen rotada son transparentes', () => {
+  const result = transformBuffer(noise(), { ...IDENTITY_TRANSFORM, rotation: 45 });
+  return result.getPixel(0, 0).a === 0 && result.getPixel(result.width - 1, result.height - 1).a === 0;
+});
+
+test('Un resultado mayor al máximo permitido lanza un error en lugar de agotar la memoria', () => {
+  const side = Math.ceil(Math.sqrt(MAX_OUTPUT_PIXELS)) + 1;
+  try {
+    applyAffine(new ImageBuffer(1, 1), scale(side, side));
+    return false;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
+});
+
+// --- Recorte -----------------------------------------------------------------
+
+test('Recorte: copia exacta de la región (1, 0, 2×2) de una imagen 3×2', () => {
+  const result = cropBuffer(grid3x2(), { x: 1, y: 0, width: 2, height: 2 });
+  return result.width === 2 && result.height === 2 &&
+    result.getPixel(0, 0).r === 10 && result.getPixel(1, 1).r === 20 && result.getPixel(1, 1).g === 10;
+});
+
+test('Recorte: un rectángulo que se sale se ajusta a los bordes; uno fuera da null', () => {
+  const clamped = clampCropRect({ x: -5, y: 1, width: 10, height: 10 }, 3, 2);
+  return clamped.x === 0 && clamped.y === 1 && clamped.width === 3 && clamped.height === 1 &&
+    clampCropRect({ x: 5, y: 5, width: 2, height: 2 }, 3, 2) === null;
+});
+
+test('Pipeline: el recorte se aplica antes que la transformación aunque se agregue después', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(grid3x2());
+  pipeline.addOperation({
+    type: 'transform', params: { ...IDENTITY_TRANSFORM, rotation: 90 }, fn: transformBuffer, stage: OperationStage.GEOMETRY,
+  });
+  pipeline.addOperation({
+    type: 'crop', params: { x: 0, y: 0, width: 3, height: 1 }, fn: cropBuffer, stage: OperationStage.CROP,
+  });
+  // Recortar la primera fila (3×1) y luego rotar 90° da 1×3
+  const result = pipeline.apply();
+  return result.width === 1 && result.height === 3;
+});
+
+test('Pipeline: excludeStages omite el recorte y la transformación', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(grid3x2());
+  pipeline.addOperation({
+    type: 'crop', params: { x: 0, y: 0, width: 1, height: 1 }, fn: cropBuffer, stage: OperationStage.CROP,
+  });
+  pipeline.addOperation({ type: 'invert', params: {}, fn: invert, stage: OperationStage.PIXEL });
+  const result = pipeline.apply({ excludeStages: [OperationStage.CROP, OperationStage.GEOMETRY] });
+  return result.width === 3 && result.height === 2 && result.getPixel(0, 0).b === 255 - 99;
 });
 
 // --- Reporte -----------------------------------------------------------------
