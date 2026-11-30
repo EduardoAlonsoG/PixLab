@@ -237,6 +237,55 @@ body {
   font-family: var(--font-mono);
 }
 
+/* Selector segmentado (canales de la curva de tono) */
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.segmented__item {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.segmented__item:first-child {
+  border-left: 0;
+}
+
+.segmented__item.is-selected {
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
+}
+
+.segmented__item:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Editor de curvas: lienzo cuadrado dibujado con primitivas propias */
+.curve-editor {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-workspace);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.editing:disabled .curve-editor {
+  pointer-events: none;
+}
+
 /* Bloque de exportación dentro de la sección Archivo */
 .export {
   display: flex;

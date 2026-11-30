@@ -6,7 +6,9 @@
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
 import { SobelMode } from '../filters/convolution.js';
 import { KERNELS, gaussianRadius } from '../filters/kernels.js';
+import { CurveMethod, isIdentityCurve } from '../curves/toneCurve.js';
 import { DEFAULT_LIGHTING, ShadingModel } from '../lighting/phong.js';
+import { CurveEditor } from './curveEditor.js';
 import { PRESETS } from '../particles/presets.js';
 import { Interpolation } from '../transforms/sampling.js';
 import { CHANNEL_MAX, CHANNEL_MIN } from '../utils/clamp.js';
@@ -231,6 +233,7 @@ export const CONVOLUTION_FILTERS = Object.freeze([
 const OPERATION_LABELS = Object.freeze({
   crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
   lighting: describeLighting,
+  toneCurve: describeToneCurve,
   transform: describeTransform,
   kernel: ({ kernel }) => KERNELS[kernel].label,
   gaussian: ({ sigma }) => `Desenfoque gaussiano σ ${sigma.toFixed(1)}`,
@@ -576,6 +579,70 @@ export function createTransformControls({ container, onChange }) {
       flips.flipY = false;
       flipControls.forEach((checkbox) => { checkbox.checked = false; });
       select.value = Interpolation.BILINEAR;
+    },
+  };
+}
+
+/** Nombres de las curvas y de los métodos para la interfaz. */
+const CURVE_NAMES = Object.freeze({ master: 'maestra', red: 'R', green: 'G', blue: 'B' });
+const CURVE_METHOD_NAMES = Object.freeze({
+  [CurveMethod.CATMULL_ROM]: 'Catmull-Rom',
+  [CurveMethod.BEZIER]: 'Bézier',
+});
+
+/**
+ * Texto de una operación de curva de tono: el método y las curvas que no
+ * son la identidad.
+ *
+ * @param {object} params Parámetros de applyToneCurve.
+ * @returns {string}
+ */
+function describeToneCurve(params) {
+  const edited = Object.keys(CURVE_NAMES).filter((channel) => !isIdentityCurve(params[channel]));
+  return `Curva de tono (${CURVE_METHOD_NAMES[params.method]}): ${edited.map((c) => CURVE_NAMES[c]).join(', ')}`;
+}
+
+/**
+ * Construye la sección de la curva de tono: selector de canal, editor,
+ * método de interpolación y botón para restablecer.
+ *
+ * @param {object} options
+ * @param {HTMLCanvasElement} options.canvas Lienzo del editor.
+ * @param {HTMLElement} options.channels Contenedor de los botones de canal (con data-channel).
+ * @param {HTMLSelectElement} options.method Selector del método.
+ * @param {HTMLButtonElement} options.resetButton Botón que devuelve las curvas a la identidad.
+ * @param {(params: object, dragging: boolean) => void} options.onChange Curvas nuevas y si se está arrastrando.
+ * @returns {{ reset: () => void }}
+ */
+export function createCurveControls({ canvas, channels, method, resetButton, onChange }) {
+  const editor = new CurveEditor(canvas, onChange);
+  const selectChannel = (channel) => {
+    for (const button of channels.querySelectorAll('[data-channel]')) {
+      const selected = button.dataset.channel === channel;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+    editor.setChannel(channel);
+  };
+
+  channels.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-channel]');
+    if (button) {
+      selectChannel(button.dataset.channel);
+    }
+  });
+  method.addEventListener('change', () => editor.setMethod(method.value));
+  resetButton.addEventListener('click', () => {
+    editor.resetCurves();
+    onChange(editor.params, false);
+  });
+
+  return {
+    reset: () => {
+      method.value = CurveMethod.CATMULL_ROM;
+      editor.method = CurveMethod.CATMULL_ROM;
+      selectChannel('master');
+      editor.resetCurves();
     },
   };
 }

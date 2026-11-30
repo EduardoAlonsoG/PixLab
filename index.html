@@ -118,6 +118,28 @@
           </details>
 
           <details class="section" open>
+            <summary class="section__title">Curva de tono</summary>
+            <div class="section__body">
+              <div class="segmented" id="curve-channels">
+                <button type="button" class="segmented__item is-selected" data-channel="master" aria-pressed="true">Maestra</button>
+                <button type="button" class="segmented__item" data-channel="red" aria-pressed="false">R</button>
+                <button type="button" class="segmented__item" data-channel="green" aria-pressed="false">G</button>
+                <button type="button" class="segmented__item" data-channel="blue" aria-pressed="false">B</button>
+              </div>
+              <canvas class="curve-editor" id="curve-editor" aria-label="Editor de la curva de tono"></canvas>
+              <p class="hint">Clic agrega un punto, arrastrar lo mueve y doble clic lo quita. Los extremos son fijos.</p>
+              <div class="control control--inline">
+                <label class="control__label" for="curve-method">Interpolación</label>
+                <select id="curve-method" class="control__select">
+                  <option value="catmull-rom">Catmull-Rom</option>
+                  <option value="bezier">Bézier</option>
+                </select>
+              </div>
+              <button type="button" class="button" id="curve-reset">Restablecer curvas</button>
+            </div>
+          </details>
+
+          <details class="section" open>
             <summary class="section__title">Convolución</summary>
             <div class="section__body">
               <div class="control-list" id="convolution-sliders"></div>
