@@ -52,5 +52,14 @@
     <figure><canvas id="circle-midpoint" width="96" height="96"></canvas><figcaption id="circle-midpoint-caption">Punto medio</figcaption></figure>
     <figure><canvas id="circle-parametric" width="96" height="96"></canvas><figcaption id="circle-parametric-caption">Paramétrica, 360 pasos</figcaption></figure>
   </div>
+
+  <h2>5. Convolución y detección de bordes</h2>
+  <p>Imagen completa (320×320). La dirección del gradiente θ = atan2(Gy, Gx) se codifica como matiz y su magnitud como valor: cada orientación de borde recibe un color.</p>
+  <div class="pair">
+    <figure><canvas id="conv-original" width="320" height="320"></canvas><figcaption>Original</figcaption></figure>
+    <figure><canvas id="conv-gaussian" width="320" height="320"></canvas><figcaption>Desenfoque gaussiano σ = 2 (separable)</figcaption></figure>
+    <figure><canvas id="conv-magnitude" width="320" height="320"></canvas><figcaption>Sobel: magnitud √(Gx² + Gy²)</figcaption></figure>
+    <figure><canvas id="conv-direction" width="320" height="320"></canvas><figcaption>Sobel: dirección como matiz</figcaption></figure>
+  </div>
 </body>
 </html>

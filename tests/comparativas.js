@@ -7,6 +7,7 @@
  * Uso: servir el proyecto por HTTP y abrir /tests/comparativas.html.
  */
 import { ImageBuffer } from '../src/core/ImageBuffer.js';
+import { SobelMode, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { midpointCircle } from '../src/primitives/circle.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
@@ -15,6 +16,9 @@ import { forwardMapping, parametricCircle } from './reference.js';
 
 /** Lado de la región que se muestra en cada panel. */
 const PANEL = 96;
+
+/** Lado de los paneles de convolución, que muestran la imagen completa de prueba. */
+const CONVOLUTION_PANEL = 320;
 
 /**
  * Imagen de prueba con bordes nítidos en varias direcciones: tablero,
@@ -83,6 +87,15 @@ function render(source) {
     chained = transformBuffer(chained, { ...IDENTITY_TRANSFORM, rotation: 10 });
   }
   showCenter('chained', chained);
+
+  const showWhole = (id, buffer) => {
+    const fitted = cropBuffer(buffer, { x: 0, y: 0, width: CONVOLUTION_PANEL, height: CONVOLUTION_PANEL });
+    document.getElementById(id).getContext('2d').putImageData(fitted.toImageData(), 0, 0);
+  };
+  showWhole('conv-original', source);
+  showWhole('conv-gaussian', gaussianBlur(source, { sigma: 2 }));
+  showWhole('conv-magnitude', sobel(source, { mode: SobelMode.MAGNITUDE }));
+  showWhole('conv-direction', sobel(source, { mode: SobelMode.DIRECTION }));
 }
 
 /**
