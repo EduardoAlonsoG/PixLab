@@ -30,6 +30,10 @@ import {
   sobelGradient,
 } from '../src/filters/convolution.js';
 import { KERNELS, gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
+import { BlendMode, blendAdditive, blendOver, flattenLayers, flattenOnto } from '../src/core/compositing.js';
+import { Particle } from '../src/particles/Particle.js';
+import { ParticleSystem } from '../src/particles/ParticleSystem.js';
+import { PRESETS, linearFade } from '../src/particles/presets.js';
 import { midpointCircle, midpointDisc } from '../src/primitives/circle.js';
 import { OutCode, clipLine, outCode } from '../src/primitives/clip.js';
 import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
@@ -868,6 +872,203 @@ test('Pipeline: apply con fuente reducida pasa la escala a las operaciones', () 
   const full = pipeline.apply();
   const preview = pipeline.apply({ source: downsampleBox(pipeline.source, 4), scale: 1 / 4 });
   return full.width === 32 && full.height === 16 && preview.width === 8 && preview.height === 4;
+});
+
+// --- Composición de capas ------------------------------------------------------
+
+test('Over: rojo con α ½ sobre azul opaco → (128, 0, 128), opaco', () => {
+  const target = new Uint8ClampedArray([0, 0, 255, 255]);
+  blendOver(target, 0, 255, 0, 0, 0.5);
+  return [...target].join() === '128,0,128,255';
+});
+
+test('Over sobre un destino transparente conserva el color y toma el alfa de la fuente', () => {
+  const target = new Uint8ClampedArray([0, 0, 0, 0]);
+  blendOver(target, 0, 255, 0, 0, 0.5);
+  return [...target].join() === '255,0,0,128';
+});
+
+test('Aditiva: (100, 100, 100) + 0.5·(100, 0, 0) → (150, 100, 100); acota en 255', () => {
+  const target = new Uint8ClampedArray([100, 100, 100, 255, 200, 200, 200, 255]);
+  blendAdditive(target, 0, 100, 0, 0, 0.5);
+  blendAdditive(target, 4, 255, 255, 255, 1);
+  return [...target].join() === '150,100,100,255,255,255,255,255';
+});
+
+test('Aplanar: una capa transparente no cambia la base; una aditiva suma su luz', () => {
+  const base = row([[10, 20, 30, 255], [10, 20, 30, 255]]);
+  const layer = row([[0, 0, 0, 0], [40, 40, 40, 255]]);
+  const over = flattenLayers(base, layer, BlendMode.OVER);
+  const added = flattenLayers(base, layer, BlendMode.ADDITIVE);
+  return samePixels(pixelsOf(over), [[10, 20, 30, 255], [40, 40, 40, 255]]) &&
+    samePixels(pixelsOf(added), [[10, 20, 30, 255], [50, 60, 70, 255]]);
+});
+
+test('Aplanar sobre blanco: transparente → blanco; negro con α 128/255 → 255·127/255 = 127', () => {
+  const result = flattenOnto(row([[0, 0, 0, 0], [0, 0, 0, 128]]), [255, 255, 255]);
+  return samePixels(pixelsOf(result), [[255, 255, 255, 255], [127, 127, 127, 255]]);
+});
+
+// --- Sistema de partículas -----------------------------------------------------
+
+/** Preajuste mínimo para pruebas: sin emisión propia, aceleración constante. */
+const TEST_PRESET = {
+  blend: BlendMode.OVER,
+  rays: 0,
+  rate: () => 100,
+  spawn(particle) {
+    particle.life = 1;
+    particle.maxLife = 1;
+    particle.size = 1;
+    particle.x = 5;
+    particle.y = 5;
+  },
+  accelerate(particle, out) {
+    out.x = particle.ax;
+    out.y = particle.ay;
+  },
+  opacity: linearFade,
+  intensity: () => 1,
+};
+
+/**
+ * Sistema con el preajuste de prueba y área de 100 × 100.
+ *
+ * @param {object} [options] Opciones del constructor.
+ * @returns {ParticleSystem}
+ */
+function testSystem(options) {
+  const system = new ParticleSystem(options);
+  system.preset = TEST_PRESET;
+  system.setBounds(100, 100);
+  return system;
+}
+
+test('Euler semi-implícito: con a = 10 y dt = 0.1, v = 1 y y = 0.1 (el explícito daría y = 0)', () => {
+  const system = testSystem();
+  const particle = new Particle();
+  Object.assign(particle, { x: 50, y: 0, ay: 10, life: 1, maxLife: 1, baseAlpha: 1 });
+  system.particles.push(particle);
+  system.update(0.1);
+  return Math.abs(particle.vy - 1) < 1e-12 && Math.abs(particle.y - 0.1) < 1e-12;
+});
+
+test('Ciclo de vida: α = vida / vidaMáxima y la partícula muere al agotarse', () => {
+  const system = testSystem();
+  system.emit(0.01);
+  const [particle] = system.particles;
+  particle.baseAlpha = 1;
+  system.update(0.25);
+  const fading = Math.abs(particle.alpha - 0.75) < 1e-12;
+  system.update(0.8);
+  return fading && system.count === 0 && system.pool.includes(particle);
+});
+
+test('Emisión con acarreo: a 100/s, tres pasos de 4 ms emiten 0, 0 y 1; 0.25 s emite 25', () => {
+  const system = testSystem();
+  const counts = [system.emit(0.004), system.emit(0.004), system.emit(0.004)];
+  system.clear();
+  return counts.join() === '0,0,1' && system.emit(0.25) === 25;
+});
+
+test('Límite de partículas vivas: nunca se excede el máximo', () => {
+  const system = testSystem({ maxParticles: 10 });
+  system.emit(1);
+  system.emit(1);
+  return system.count === 10;
+});
+
+test('Depósito: una partícula muerta se reutiliza en la siguiente emisión', () => {
+  const system = testSystem();
+  system.emit(0.01);
+  const [first] = system.particles;
+  system.update(2);
+  system.emit(0.01);
+  return system.particles[0] === first;
+});
+
+test('Las partículas que salen de la imagen se retiran', () => {
+  const system = testSystem();
+  const particle = new Particle();
+  Object.assign(particle, { x: 50, y: 50, vx: 10000, life: 10, maxLife: 10, size: 1 });
+  system.particles.push(particle);
+  system.update(0.1);
+  return system.count === 0;
+});
+
+test('Nieve: nace sobre el borde superior, dentro del ancho, y cae', () => {
+  let seed = 3;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const system = new ParticleSystem({ random });
+  system.configure('snow');
+  system.setBounds(800, 600);
+  system.emit(1);
+  return system.count > 0 && system.particles.every((p) =>
+    p.y < 0 && p.x >= 0 && p.x <= 800 && p.vy > 0 && p.color.join() === '255,255,255');
+});
+
+test('Dibujo: un disco de radio 3 en (10, 10) cubre su centro y nada a más de 3 px', () => {
+  const system = testSystem();
+  system.preset = { ...TEST_PRESET, intensity: (distance, radius) => (distance <= radius ? 1 : 0) };
+  const particle = new Particle();
+  Object.assign(particle, { x: 10, y: 10, size: 3, life: 1, maxLife: 1, alpha: 1 });
+  system.particles.push(particle);
+  const target = new ImageBuffer(30, 30);
+  system.render(target);
+  let farthest = 0;
+  for (let y = 0; y < 30; y++) {
+    for (let x = 0; x < 30; x++) {
+      if (target.getPixel(x, y).a > 0) {
+        farthest = Math.max(farthest, Math.hypot(x + 0.5 - 10, y + 0.5 - 10));
+      }
+    }
+  }
+  return target.getPixel(9, 9).a === 255 && farthest <= 3;
+});
+
+test('Dibujo aditivo: ninguna fila del disco se compone dos veces', () => {
+  const system = new ParticleSystem();
+  system.preset = { ...TEST_PRESET, blend: BlendMode.ADDITIVE, intensity: (d, r) => (d <= r ? 1 : 0) };
+  const particle = new Particle();
+  Object.assign(particle, { x: 20, y: 20, size: 12, life: 1, maxLife: 1, alpha: 0.1, color: [255, 255, 255] });
+  system.particles.push(particle);
+  const target = new ImageBuffer(40, 40);
+  system.render(target);
+  const values = new Set();
+  for (let i = 0; i < target.data.length; i += 4) {
+    if (target.data[i + 3] > 0) {
+      values.add(target.data[i]);
+    }
+  }
+  // 255 · 0.1 = 25.5 → 26 en todos los píxeles cubiertos; una fila repetida daría 52
+  return values.size === 1 && values.has(26);
+});
+
+test('Dibujo a escala: el mismo estado se dibuja a la mitad de resolución en la mitad de posición', () => {
+  const system = testSystem();
+  const particle = new Particle();
+  Object.assign(particle, { x: 40, y: 20, size: 2, life: 1, maxLife: 1, alpha: 1 });
+  system.particles.push(particle);
+  const half = new ImageBuffer(50, 50);
+  system.render(half, 0.5);
+  return half.getPixel(20, 10).a === 255 && half.getPixel(40, 20).a === 0;
+});
+
+test('Los tres preajustes definen todas las funciones del contrato', () =>
+  Object.values(PRESETS).every((preset) =>
+    ['rate', 'spawn', 'accelerate', 'opacity', 'intensity'].every((key) => typeof preset[key] === 'function') &&
+    Object.values(BlendMode).includes(preset.blend) && preset.prewarmSeconds > 0));
+
+test('Precalentamiento: la nieve aparece ya repartida por toda la altura de la imagen', () => {
+  const system = new ParticleSystem();
+  system.configure('snow');
+  system.setBounds(800, 600);
+  system.prewarm();
+  const lowest = Math.max(...system.particles.map((p) => p.y));
+  return system.count > 100 && lowest > 450;
 });
 
 // --- Reporte -----------------------------------------------------------------
