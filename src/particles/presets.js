@@ -12,13 +12,13 @@
  * - prewarmSeconds: segundos que se simulan al activarlo (precalentamiento).
  *
  * Las magnitudes se expresan como fracciones del lado menor S de la
- * imagen (o de su área), para que el efecto sea igual a cualquier tamaño.
+ * imagen, y las tasas en función de su forma (ancho o área relativos a
+ * S), para que el efecto, y su costo, sean iguales a cualquier resolución.
  */
 import { BlendMode } from '../core/compositing.js';
 import { clamp } from '../utils/clamp.js';
 
 const TWO_PI = 2 * Math.PI;
-const PIXELS_PER_MEGAPIXEL = 1e6;
 
 /**
  * Cobertura de un píxel en el borde de un disco: 1 dentro, 0 fuera y una
@@ -69,6 +69,34 @@ function shortSide(bounds) {
   return Math.min(bounds.width, bounds.height);
 }
 
+/**
+ * Ancho de la imagen en unidades de su lado menor: 1 si es cuadrada, 1.78
+ * si es 16:9 horizontal. Depende de la forma de la imagen, no de su
+ * resolución.
+ *
+ * @param {{width: number, height: number}} bounds
+ * @returns {number}
+ */
+function relativeWidth(bounds) {
+  return bounds.width / shortSide(bounds);
+}
+
+/**
+ * Área de la imagen en unidades del lado menor al cuadrado.
+ *
+ * Fórmula: área relativa = (ancho · alto) / S²
+ *
+ * Como los tamaños de las partículas son proporcionales a S, emitir en
+ * proporción al área relativa (y no a los megapíxeles) da el mismo
+ * número de partículas, y el mismo aspecto, a cualquier resolución.
+ *
+ * @param {{width: number, height: number}} bounds
+ * @returns {number}
+ */
+function relativeArea(bounds) {
+  return (bounds.width * bounds.height) / shortSide(bounds) ** 2;
+}
+
 /** Valor aleatorio uniforme en [min, max). */
 const between = (random, min, max) => min + (max - min) * random();
 
@@ -91,7 +119,8 @@ export const PRESETS = Object.freeze({
     blend: BlendMode.OVER,
     prewarmSeconds: 8,
     rays: 0,
-    rate: (bounds) => 0.06 * bounds.width,
+    /** 30 copos por segundo por cada lado menor de ancho del borde superior. */
+    rate: (bounds) => 30 * relativeWidth(bounds),
     spawn(particle, bounds, random) {
       const s = shortSide(bounds);
       particle.size = s * between(random, 0.002, 0.006);
@@ -128,7 +157,8 @@ export const PRESETS = Object.freeze({
     blend: BlendMode.ADDITIVE,
     prewarmSeconds: 1,
     rays: 2.5,
-    rate: (bounds) => (150 * bounds.width * bounds.height) / PIXELS_PER_MEGAPIXEL,
+    /** 25 destellos por segundo por cada S² de área. */
+    rate: (bounds) => 25 * relativeArea(bounds),
     spawn(particle, bounds, random) {
       const s = shortSide(bounds);
       particle.size = s * between(random, 0.004, 0.016);
@@ -168,7 +198,8 @@ export const PRESETS = Object.freeze({
     blend: BlendMode.ADDITIVE,
     prewarmSeconds: 8,
     rays: 0,
-    rate: (bounds) => (12 * bounds.width * bounds.height) / PIXELS_PER_MEGAPIXEL,
+    /** 2 discos por segundo por cada S² de área. */
+    rate: (bounds) => 2 * relativeArea(bounds),
     spawn(particle, bounds, random) {
       const s = shortSide(bounds);
       particle.size = s * between(random, 0.03, 0.08);
