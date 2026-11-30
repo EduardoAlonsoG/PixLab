@@ -31,6 +31,16 @@ import {
 } from '../src/filters/convolution.js';
 import { KERNELS, gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { BlendMode, blendAdditive, blendOver, flattenLayers, flattenOnto } from '../src/core/compositing.js';
+import { bezierPoint, catmullRomSlopes, evaluateCatmullRom, hermite, hermiteBasis } from '../src/curves/interpolation.js';
+import {
+  CurveMethod,
+  IDENTITY_CURVE,
+  applyToneCurve,
+  buildCurveLut,
+  composeLuts,
+  isIdentityCurve,
+  sampleCurve,
+} from '../src/curves/toneCurve.js';
 import { computeNormals } from '../src/lighting/normalMap.js';
 import { DEFAULT_LIGHTING, ShadingModel, lightingTerms, shade } from '../src/lighting/phong.js';
 import { Particle } from '../src/particles/Particle.js';
@@ -1170,6 +1180,98 @@ test('Vista previa: a la mitad de resolución con escala ½ la rampa da las mism
   const half = computeNormals(ramp(8, 4, 20), 1 * 0.5);
   return Math.abs(full.nx[3 * 16 + 8] - half.nx[1 * 8 + 4]) < 1e-6;
 });
+
+// --- Curvas paramétricas y curva de tono ---------------------------------------
+
+test('Hermite: h00(0) = 1, h01(1) = 1 y h00 + h01 = 1 para todo t', () => {
+  const [a00, a10, a01, a11] = hermiteBasis(0);
+  const [b00, b10, b01, b11] = hermiteBasis(1);
+  const partition = [0.1, 0.37, 0.5, 0.8].every((t) => {
+    const [h00, , h01] = hermiteBasis(t);
+    return Math.abs(h00 + h01 - 1) < 1e-12;
+  });
+  return a00 === 1 && a10 === 0 && a01 === 0 && a11 === 0 && b00 === 0 && b10 === 0 && b01 === 1 && b11 === 0 && partition;
+});
+
+test('Hermite: la derivada en t = 0 es la tangente m0 (diferencia finita)', () => {
+  const h = 1e-6;
+  const slope = (hermite(2, 7, 3, -1, h) - hermite(2, 7, 3, -1, 0)) / h;
+  return Math.abs(slope - 3) < 1e-4;
+});
+
+const CONTROL = [[0, 0], [64, 100], [128, 90], [255, 255]];
+
+test('Catmull-Rom interpola: pasa exactamente por (64, 100) y (128, 90)', () => {
+  const slopes = catmullRomSlopes(CONTROL);
+  return evaluateCatmullRom(CONTROL, slopes, 64) === 100 && evaluateCatmullRom(CONTROL, slopes, 128) === 90;
+});
+
+test('Catmull-Rom con puntos colineales es la recta: y(x) = x', () => {
+  const values = sampleCurve([[0, 0], [100, 100], [255, 255]], CurveMethod.CATMULL_ROM);
+  return values.every((y, x) => Math.abs(y - x) < 1e-9);
+});
+
+test('Bézier aproxima: pasa por los extremos y no por el punto interior (64, 100)', () => {
+  const start = bezierPoint(CONTROL, 0);
+  const end = bezierPoint(CONTROL, 1);
+  const values = sampleCurve(CONTROL, CurveMethod.BEZIER);
+  return start.join() === '0,0' && end.join() === '255,255' && Math.abs(values[64] - 100) > 10;
+});
+
+test('de Casteljau con 4 puntos coincide con la cúbica de Bernstein', () => {
+  const [p0, p1, p2, p3] = CONTROL;
+  return [0.2, 0.5, 0.9].every((t) => {
+    const u = 1 - t;
+    const expected = [0, 1].map((k) =>
+      u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
+    const point = bezierPoint(CONTROL, t);
+    return Math.abs(point[0] - expected[0]) < 1e-9 && Math.abs(point[1] - expected[1]) < 1e-9;
+  });
+});
+
+test('Tabla de la curva identidad: LUT[i] = i con ambos métodos', () =>
+  [CurveMethod.CATMULL_ROM, CurveMethod.BEZIER].every((method) =>
+    buildCurveLut(IDENTITY_CURVE, method).every((value, i) => value === i)));
+
+test('Catmull-Rom sobrepasa [0, 255] junto a un salto brusco (100, 0)–(110, 255); la tabla lo acota', () => {
+  // La tangente del salto obliga a los tramos planos vecinos a bajar de 0 y a subir de 255
+  const steep = [[0, 0], [100, 0], [110, 255], [255, 255]];
+  const values = sampleCurve(steep, CurveMethod.CATMULL_ROM);
+  const overshoot = values.some((y) => y < 0) && values.some((y) => y > 255);
+  const lut = buildCurveLut(steep, CurveMethod.CATMULL_ROM);
+  return overshoot && lut.every((v) => v >= 0 && v <= 255);
+});
+
+test('Bézier con puntos de control crecientes da una tabla no decreciente', () => {
+  const lut = buildCurveLut([[0, 0], [64, 20], [192, 235], [255, 255]], CurveMethod.BEZIER);
+  return lut.every((value, i) => i === 0 || value >= lut[i - 1]);
+});
+
+test('Composición de tablas: LUT[v] = exterior[interior[v]]', () => {
+  const inner = buildCurveLut([[0, 0], [128, 64], [255, 255]], CurveMethod.CATMULL_ROM);
+  const outer = buildCurveLut([[0, 0], [64, 32], [255, 255]], CurveMethod.CATMULL_ROM);
+  return composeLuts(outer, inner)[128] === 32;
+});
+
+test('Curva de tono: maestra (128 → 64) y luego R (64 → 32) sobre gris 128 da (32, 64, 64)', () => {
+  const params = {
+    method: CurveMethod.CATMULL_ROM,
+    master: [[0, 0], [128, 64], [255, 255]],
+    red: [[0, 0], [64, 32], [255, 255]],
+    green: IDENTITY_CURVE,
+    blue: IDENTITY_CURVE,
+  };
+  return samePixels(pixelsOf(applyToneCurve(row([[128, 128, 128, 77]]), params)), [[32, 64, 64, 77]]);
+});
+
+test('Curva de tono identidad: la imagen no cambia', () => {
+  const source = noise();
+  const params = { method: CurveMethod.BEZIER, master: IDENTITY_CURVE, red: IDENTITY_CURVE, green: IDENTITY_CURVE, blue: IDENTITY_CURVE };
+  return applyToneCurve(source, params).data.every((value, i) => value === source.data[i]);
+});
+
+test('isIdentityCurve: verdadera solo si todos los puntos están sobre y = x', () =>
+  isIdentityCurve([[0, 0], [90, 90], [255, 255]]) && !isIdentityCurve([[0, 0], [90, 91], [255, 255]]));
 
 // --- Memorización del pipeline -------------------------------------------------
 
