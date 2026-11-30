@@ -25,11 +25,6 @@
   --checker-dark: #1f2227;
   --checker-size: 16px;
 
-  /* Guías sobre la imagen: trazo claro y oscuro para verse en cualquier fondo */
-  --guide-light: #ffffff;
-  --guide-dark: #000000;
-  --guide-shade: rgb(0 0 0 / 0.55);
-
   /* Medidas */
   --panel-width: 320px;
   --space-1: 4px;
@@ -106,14 +101,16 @@ body {
 
 /*
   El viewport es un contenedor de consulta de tamaño: sus unidades cqw/cqh
-  permiten calcular en CSS el tamaño de presentación de la imagen.
+  permiten calcular en CSS el tamaño de presentación de la imagen. Con
+  zoom fijo la imagen puede exceder el área visible y el viewport se
+  desplaza; los márgenes automáticos la centran cuando cabe.
 */
 .viewport {
   position: absolute;
   inset: var(--space-5);
   container-type: size;
-  display: grid;
-  place-items: center;
+  display: flex;
+  overflow: auto;
 }
 
 /*
@@ -127,6 +124,8 @@ body {
   --image-ratio: 1;
 
   position: relative;
+  flex: none;
+  margin: auto;
   width: min(var(--image-width), 100cqw, calc(100cqh * var(--image-ratio)));
   aspect-ratio: var(--image-ratio);
   background-color: var(--checker-dark);
@@ -138,6 +137,16 @@ body {
   );
   background-size: var(--checker-size) var(--checker-size);
   box-shadow: 0 0 0 1px var(--color-border);
+}
+
+/* Zoom fijo: la imagen mide W · zoom y cada píxel se ve como un bloque nítido */
+.stage.is-zoomed {
+  --zoom: 1;
+  width: calc(var(--image-width) * var(--zoom));
+}
+
+.stage.is-zoomed .layer {
+  image-rendering: pixelated;
 }
 
 /* Ambas capas ocupan exactamente la caja del escenario */
@@ -159,43 +168,76 @@ body {
   pointer-events: none;
 }
 
-/* Herramienta de recorte: la guía va encima de todas las capas */
+/* Herramienta de recorte: el escenario recibe los eventos del puntero */
 .stage.is-cropping {
   cursor: crosshair;
   touch-action: none;
 }
 
-.crop-overlay {
+/*
+  Capa de interfaz: cubre el área visible, encima de todo, sin capturar
+  eventos. Se dibuja con primitivas propias (src/ui/overlay.js).
+*/
+.ui-layer {
   position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: hidden;
+  top: var(--space-5);
+  left: var(--space-5);
+  z-index: 5;
+  width: calc(100% - 2 * var(--space-5));
+  height: calc(100% - 2 * var(--space-5));
   pointer-events: none;
 }
 
-/* La sombra enorme oscurece todo lo que queda fuera de la selección */
-.crop-selection {
+/* Barra de zoom flotante en la esquina del lienzo */
+.zoom-bar {
   position: absolute;
-  border: 1px dashed var(--guide-light);
-  outline: 1px dashed var(--guide-dark);
-  outline-offset: -2px;
-  box-shadow: 0 0 0 100vmax var(--guide-shade);
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
 }
 
-.crop-selection__size {
-  position: absolute;
-  left: var(--space-1);
-  top: var(--space-1);
-  padding: 1px var(--space-2);
-  border-radius: 3px;
-  background: var(--guide-shade);
-  color: var(--guide-light);
+.zoom-bar__button {
+  min-width: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-small);
+  cursor: pointer;
+}
+
+.zoom-bar__button:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface-raised);
+}
+
+.zoom-bar__button:focus-visible {
+  outline: 2px solid var(--color-accent);
+}
+
+.zoom-bar__value {
+  min-width: 4.5em;
+  text-align: center;
   font-family: var(--font-mono);
   font-size: var(--font-size-small);
-  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.mono {
+  font-family: var(--font-mono);
 }
 
 .empty-state {
+  margin: auto;
   text-align: center;
   color: var(--color-text-muted);
   padding: var(--space-5);

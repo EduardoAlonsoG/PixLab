@@ -13,26 +13,31 @@
   <div class="app">
     <!-- Zona de lienzo: también es la zona para arrastrar y soltar -->
     <main class="workspace" id="drop-zone" aria-label="Zona de lienzo">
-      <div class="viewport">
+      <div class="viewport" id="viewport">
         <!--
-          Escenario con las dos capas superpuestas. Ambos canvas ocupan
+          Escenario con las capas de imagen y partículas. Ambos canvas ocupan
           exactamente la misma caja, así que quedan alineados píxel a píxel.
         -->
         <div class="stage" id="stage" hidden>
           <canvas id="image-layer" class="layer layer--image"></canvas>
           <canvas id="particle-layer" class="layer layer--particles" aria-hidden="true"></canvas>
-          <!-- Guía de la herramienta de recorte: visible solo mientras se selecciona -->
-          <div class="crop-overlay" id="crop-overlay" hidden>
-            <div class="crop-selection" id="crop-selection" hidden>
-              <span class="crop-selection__size" id="crop-size"></span>
-            </div>
-          </div>
         </div>
 
         <div class="empty-state" id="empty-state">
           <p class="empty-state__title">Arrastra una imagen aquí</p>
           <p class="empty-state__hint">o usa «Abrir imagen» en el panel · PNG, JPG, WebP, GIF o BMP</p>
         </div>
+      </div>
+
+      <!-- Capa de interfaz: cubre el área visible y se dibuja con primitivas propias -->
+      <canvas class="ui-layer" id="ui-layer" aria-hidden="true"></canvas>
+
+      <div class="zoom-bar" id="zoom-bar" role="toolbar" aria-label="Zoom" hidden>
+        <button type="button" class="zoom-bar__button" id="zoom-out" aria-label="Alejar">−</button>
+        <span class="zoom-bar__value" id="zoom-value">100 %</span>
+        <button type="button" class="zoom-bar__button" id="zoom-in" aria-label="Acercar">+</button>
+        <button type="button" class="zoom-bar__button" id="zoom-actual">100 %</button>
+        <button type="button" class="zoom-bar__button" id="zoom-fit">Ajustar</button>
       </div>
 
       <div class="drop-overlay" aria-hidden="true">Suelta la imagen para cargarla</div>
@@ -73,7 +78,8 @@
               <h2 class="section__subtitle">Recorte</h2>
               <button type="button" class="button" id="crop-start">Recortar…</button>
               <div class="crop-actions" id="crop-actions" hidden>
-                <p class="hint">Arrastra sobre la imagen original para seleccionar la región. <kbd>Enter</kbd> aplica, <kbd>Esc</kbd> cancela.</p>
+                <p class="hint">Arrastra sobre la imagen original para seleccionar la región; arrastra un círculo de esquina para ajustarla. <kbd>Enter</kbd> aplica, <kbd>Esc</kbd> cancela.</p>
+                <p class="hint">Selección: <span class="mono" id="crop-size">ninguna</span></p>
                 <div class="button-grid">
                   <button type="button" class="button button--primary" id="crop-confirm" disabled>Aplicar recorte</button>
                   <button type="button" class="button" id="crop-cancel">Cancelar</button>

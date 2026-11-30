@@ -22,6 +22,7 @@ import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
 import { createColorControls, createTransformControls, renderOperationList } from './ui/controls.js';
 import { CropTool } from './ui/cropTool.js';
+import { OverlayLayer } from './ui/overlay.js';
 import {
   LARGE_IMAGE_SIDE,
   bindDropZone,
@@ -54,6 +55,7 @@ const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage
 
 const elements = {
   dropZone: document.getElementById('drop-zone'),
+  viewport: document.getElementById('viewport'),
   stage: document.getElementById('stage'),
   emptyState: document.getElementById('empty-state'),
   openButton: document.getElementById('open-button'),
@@ -71,9 +73,17 @@ const elements = {
   cropActions: document.getElementById('crop-actions'),
   cropConfirm: document.getElementById('crop-confirm'),
   cropCancel: document.getElementById('crop-cancel'),
+  cropSize: document.getElementById('crop-size'),
+  zoomBar: document.getElementById('zoom-bar'),
+  zoomValue: document.getElementById('zoom-value'),
+  zoomIn: document.getElementById('zoom-in'),
+  zoomOut: document.getElementById('zoom-out'),
+  zoomActual: document.getElementById('zoom-actual'),
+  zoomFit: document.getElementById('zoom-fit'),
 };
 
 const renderer = new Renderer({
+  viewport: elements.viewport,
   stage: elements.stage,
   imageCanvas: document.getElementById('image-layer'),
   particleCanvas: document.getElementById('particle-layer'),
@@ -99,17 +109,19 @@ let renderFailed = false;
  */
 let loadSequence = 0;
 
-const cropTool = new CropTool(
-  {
-    stage: elements.stage,
-    overlay: document.getElementById('crop-overlay'),
-    selection: document.getElementById('crop-selection'),
-    label: document.getElementById('crop-size'),
-  },
-  (rect) => {
-    elements.cropConfirm.disabled = !rect;
-  },
-);
+const overlay = new OverlayLayer({
+  canvas: document.getElementById('ui-layer'),
+  viewport: elements.viewport,
+  stage: elements.stage,
+});
+
+const cropTool = new CropTool({ stage: elements.stage, overlay }, (rect) => {
+  elements.cropConfirm.disabled = !rect;
+  elements.cropSize.textContent = rect ? `${rect.width} × ${rect.height} px desde (${rect.x}, ${rect.y})` : 'ninguna';
+});
+
+/** Porcentaje que corresponde a un factor de escala. */
+const PERCENT = 100;
 
 /**
  * Muestra un mensaje en la línea de estado del panel.
@@ -167,9 +179,26 @@ function render() {
 
   const { result, ms } = measured;
   renderer.drawImage(result);
+  updateZoomLabel();
   elements.pipelineTiming.textContent = operations.length > 0
     ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
     : '';
+}
+
+/** Muestra en la barra de zoom la escala de presentación efectiva. */
+function updateZoomLabel() {
+  const percent = renderer.displayScale * PERCENT;
+  elements.zoomValue.textContent = `${percent < 10 ? percent.toFixed(1) : Math.round(percent)} %`;
+}
+
+/**
+ * Cambia el zoom de presentación; null vuelve al modo "ajustar".
+ *
+ * @param {number|null} zoom Factor de escala.
+ */
+function setZoom(zoom) {
+  renderer.setZoom(zoom);
+  updateZoomLabel();
 }
 
 /**
@@ -378,6 +407,8 @@ async function handleFile(file) {
 
     elements.emptyState.hidden = true;
     elements.stage.hidden = false;
+    elements.zoomBar.hidden = false;
+    setZoom(null);
     elements.editingControls.disabled = false;
     showImageInfo(file, sourceBuffer);
 
@@ -402,6 +433,12 @@ elements.resetButton.addEventListener('click', resetOperations);
 elements.cropStart.addEventListener('click', startCrop);
 elements.cropConfirm.addEventListener('click', confirmCrop);
 elements.cropCancel.addEventListener('click', finishCrop);
+elements.zoomIn.addEventListener('click', () => setZoom(renderer.nextZoomLevel(1)));
+elements.zoomOut.addEventListener('click', () => setZoom(renderer.nextZoomLevel(-1)));
+elements.zoomActual.addEventListener('click', () => setZoom(1));
+elements.zoomFit.addEventListener('click', () => setZoom(null));
+// En modo "ajustar" la escala efectiva cambia con el tamaño de la ventana
+new ResizeObserver(updateZoomLabel).observe(elements.viewport);
 
 // Atajos de la herramienta de recorte: Enter aplica, Esc cancela
 document.addEventListener('keydown', (event) => {
