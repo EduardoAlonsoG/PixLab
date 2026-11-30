@@ -95,7 +95,7 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 
 Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, y circunferencia por punto medio contra paramétrica.
 
-![Comparativas de transformaciones y primitivas](docs/img/fase3-comparativas.png)
+![Comparativas de transformaciones y primitivas](docs/img/comparativas.png)
 
 Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
 
