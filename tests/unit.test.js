@@ -41,6 +41,15 @@ import {
   isIdentityCurve,
   sampleCurve,
 } from '../src/curves/toneCurve.js';
+import {
+  DEFAULT_NOISE,
+  NoiseBlend,
+  applyNoise,
+  blendNoise,
+  createRandom,
+  diamondSquare,
+  gridSizeFor,
+} from '../src/fractal/noise.js';
 import { computeNormals } from '../src/lighting/normalMap.js';
 import { DEFAULT_LIGHTING, ShadingModel, lightingTerms, shade } from '../src/lighting/phong.js';
 import { Particle } from '../src/particles/Particle.js';
@@ -1272,6 +1281,76 @@ test('Curva de tono identidad: la imagen no cambia', () => {
 
 test('isIdentityCurve: verdadera solo si todos los puntos están sobre y = x', () =>
   isIdentityCurve([[0, 0], [90, 90], [255, 255]]) && !isIdentityCurve([[0, 0], [90, 91], [255, 255]]));
+
+// --- Ruido fractal ---------------------------------------------------------------
+
+/**
+ * Rugosidad media: promedio de |h(x+1) − h(x)| entre vecinos horizontales.
+ *
+ * @param {Float32Array} field
+ * @param {number} size
+ * @returns {number}
+ */
+function roughness(field, size) {
+  let total = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size - 1; x++) {
+      total += Math.abs(field[y * size + x + 1] - field[y * size + x]);
+    }
+  }
+  return total / (size * (size - 1));
+}
+
+test('Generador con semilla: misma semilla, misma secuencia; valores en [0, 1)', () => {
+  const a = createRandom(42);
+  const b = createRandom(42);
+  const first = Array.from({ length: 100 }, a);
+  const second = Array.from({ length: 100 }, b);
+  return first.join() === second.join() && first.every((v) => v >= 0 && v < 1);
+});
+
+test('Rejilla 2ⁿ + 1: lado 1000 → 1025, 300 → 513, 4000 → 2049 (máximo)', () =>
+  gridSizeFor(1000) === 1025 && gridSizeFor(300) === 513 && gridSizeFor(4000) === 2049);
+
+test('Diamante-cuadrado: normalizado a [0, 1], reproducible con la semilla y distinto con otra', () => {
+  const field = diamondSquare(65, 0.5, createRandom(7));
+  const again = diamondSquare(65, 0.5, createRandom(7));
+  const other = diamondSquare(65, 0.5, createRandom(8));
+  const min = Math.min(...field);
+  const max = Math.max(...field);
+  return field.length === 65 * 65 && min === 0 && max === 1 &&
+    field.every((v, i) => v === again[i]) && field.some((v, i) => v !== other[i]);
+});
+
+test('Mayor H, superficie más suave: la rugosidad decrece con H', () => {
+  const [rough, medium, smooth] = [0.1, 0.5, 0.9].map((h) => roughness(diamondSquare(129, h, createRandom(3)), 129));
+  return rough > medium && medium > smooth;
+});
+
+test('Mezclas: multiplicar por 1 y pantalla con 0 dejan b; superposición con n = ½ deja b', () =>
+  [0.1, 0.4, 0.5, 0.8].every((b) =>
+    Math.abs(blendNoise(b, 1, NoiseBlend.MULTIPLY) - b) < 1e-12 &&
+    Math.abs(blendNoise(b, 0, NoiseBlend.SCREEN) - b) < 1e-12 &&
+    Math.abs(blendNoise(b, 0.5, NoiseBlend.OVERLAY) - b) < 1e-12));
+
+test('Mezclas: multiplicar oscurece (b·n ≤ b) y pantalla aclara (≥ b)', () =>
+  [0.2, 0.7].every((b) => [0.1, 0.6].every((n) =>
+    blendNoise(b, n, NoiseBlend.MULTIPLY) <= b && blendNoise(b, n, NoiseBlend.SCREEN) >= b)));
+
+test('Ruido con intensidad 0: la imagen no cambia', () => {
+  const source = noise();
+  const result = applyNoise(source, { ...DEFAULT_NOISE, intensity: 0 });
+  return result.data.every((value, i) => value === source.data[i]);
+});
+
+test('Ruido en la vista previa: a media resolución con escala ½ coincide con el completo (±6)', () => {
+  const gray = (width, height) => grayImage(Array.from({ length: height }, () => new Array(width).fill(128)));
+  const params = { ...DEFAULT_NOISE, intensity: 1, mode: NoiseBlend.MULTIPLY };
+  const full = applyNoise(gray(256, 128), params);
+  const half = applyNoise(gray(128, 64), params, { scale: 0.5 });
+  return [[100, 50], [30, 10], [200, 120]].every(([x, y]) =>
+    Math.abs(full.getPixel(x, y).r - half.getPixel(x / 2, y / 2).r) <= 6);
+});
 
 // --- Memorización del pipeline -------------------------------------------------
 
