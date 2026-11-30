@@ -20,6 +20,16 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import {
+  SobelMode,
+  applyKernel,
+  convolve,
+  convolveSeparable,
+  gaussianBlur,
+  sobel,
+  sobelGradient,
+} from '../src/filters/convolution.js';
+import { KERNELS, gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { midpointCircle, midpointDisc } from '../src/primitives/circle.js';
 import { OutCode, clipLine, outCode } from '../src/primitives/clip.js';
 import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
@@ -45,7 +55,7 @@ import {
   shear,
   translate,
 } from '../src/transforms/matrix.js';
-import { Interpolation, sampleBilinear } from '../src/transforms/sampling.js';
+import { Interpolation, downsampleBox, sampleBilinear } from '../src/transforms/sampling.js';
 
 const results = [];
 
@@ -715,6 +725,149 @@ test('Cohen-Sutherland: un segmento de 2·10⁶ px se reduce al tramo visible', 
   const clipped = clipLine(-1e6, 4, 1e6, 6, WINDOW);
   return clipped !== null && clipped.x0 === 0 && clipped.x1 === 10 &&
     Math.abs(clipped.y0 - 5) < 1e-3 && Math.abs(clipped.y1 - 5) < 1e-3;
+});
+
+// --- Convolución ---------------------------------------------------------------
+
+/**
+ * Imagen de grises de una fila o más a partir de una matriz de valores.
+ *
+ * @param {number[][]} rows Valores de gris por fila.
+ * @returns {ImageBuffer}
+ */
+function grayImage(rows) {
+  const buffer = new ImageBuffer(rows[0].length, rows.length);
+  rows.forEach((values, y) => values.forEach((v, x) => buffer.setPixel(x, y, v, v, v, 255)));
+  return buffer;
+}
+
+const IDENTITY_KERNEL = { size: 3, weights: [0, 0, 0, 0, 1, 0, 0, 0, 0] };
+
+test('Convolución: el kernel identidad reproduce la imagen exacta', () => {
+  const source = noise();
+  const result = convolve(source, IDENTITY_KERNEL);
+  return result.data.every((value, i) => value === source.data[i]);
+});
+
+test('Convolución: caja 3×3 sobre un píxel de 255 lo reparte en 255/9 = 28.3 → 28', () => {
+  const result = applyKernel(grayImage([[0, 0, 0], [0, 255, 0], [0, 0, 0]]), { kernel: 'box3' });
+  return [0, 1, 2].every((y) => [0, 1, 2].every((x) => result.getPixel(x, y).r === 28));
+});
+
+test('Convolución: borde por extensión. Caja 3×3 en el extremo de [0, 0, 90] → (0 + 90 + 90)·3 / 9 = 60', () =>
+  applyKernel(grayImage([[0, 0, 90]]), { kernel: 'box3' }).getPixel(2, 0).r === 60);
+
+test('Convolución: una imagen constante no cambia con un kernel de promedio (el divisor es la suma)', () => {
+  const result = applyKernel(grayImage([[77, 77, 77], [77, 77, 77]]), { kernel: 'gaussian3' });
+  return pixelsOf(result).every((pixel) => pixel[0] === 77);
+});
+
+test('Convolución: el laplaciano de una imagen constante da 0, más el sesgo 128', () =>
+  pixelsOf(applyKernel(grayImage([[40, 40, 40], [40, 40, 40]]), { kernel: 'laplacian' })).every((p) => p[0] === 128));
+
+test('Convolución: lee de la entrada y no del resultado parcial (la entrada queda intacta)', () => {
+  // Si escribiera sobre su propia entrada, el segundo píxel vería el primero ya filtrado
+  const source = grayImage([[90, 0, 0, 0]]);
+  const result = convolve(source, { size: 3, weights: [0, 0, 0, 1, 0, 0, 0, 0, 0], divisor: 1 });
+  return pixelsOf(source).map((p) => p[0]).join() === '90,0,0,0' &&
+    pixelsOf(result).map((p) => p[0]).join() === '90,90,0,0';
+});
+
+test('Convolución: el canal alfa se copia sin convolucionar', () => {
+  const source = row([[255, 0, 0, 10], [0, 255, 0, 200], [0, 0, 255, 90]]);
+  const result = applyKernel(source, { kernel: 'box3' });
+  return pixelsOf(result).map((p) => p[3]).join() === '10,200,90';
+});
+
+test('Convolución: un kernel de lado par se rechaza', () => {
+  try {
+    convolve(noise(), { size: 2, weights: [1, 1, 1, 1] });
+    return false;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
+});
+
+test('Gaussiano σ = 1: pesos simétricos que suman 1, con centro 0.1621 en 5×5', () => {
+  const kernel = gaussianKernel(1, 2);
+  const sum = kernel.weights.reduce((a, b) => a + b, 0);
+  const center = kernel.weights[12];
+  return kernel.size === 5 && Math.abs(sum - 1) < 1e-12 && Math.abs(center - 0.1621) < 1e-4 &&
+    kernel.weights[0] === kernel.weights[24] && kernel.weights[2] === kernel.weights[10];
+});
+
+test('Gaussiano: el kernel 2D es el producto exterior del 1D (separabilidad)', () => {
+  const kernel = gaussianKernel(1.5, 3);
+  const g = gaussianWeights1D(1.5, 3);
+  return kernel.weights.every((weight, k) => Math.abs(weight - g[Math.floor(k / 7)] * g[k % 7]) < 1e-12);
+});
+
+test('Gaussiano: la convolución separable coincide con la 2D genérica (±1 por redondeo)', () => {
+  const source = noise();
+  const generic = convolve(source, gaussianKernel(1.5, 3));
+  const weights = gaussianWeights1D(1.5, 3);
+  const separable = convolveSeparable(source, weights, weights);
+  return generic.data.every((value, i) => Math.abs(value - separable.data[i]) <= 1);
+});
+
+test('Gaussiano: el 5×5 del catálogo y gaussianBlur (σ = 2.5) dejan intacta una imagen constante', () => {
+  const flat = grayImage([[90, 90, 90, 90], [90, 90, 90, 90], [90, 90, 90, 90]]);
+  return [convolve(flat, KERNELS.gaussian5), gaussianBlur(flat, { sigma: 2.5 })]
+    .every((result) => pixelsOf(result).every((pixel) => pixel[0] === 90 && pixel[3] === 255));
+});
+
+test('Sobel: escalón vertical 0 | 255 da Gx = 4·255 = 1020 en el borde y 0 en zonas planas', () => {
+  const step = grayImage([[0, 0, 255, 255], [0, 0, 255, 255], [0, 0, 255, 255]]);
+  const { gx, gy } = sobelGradient(step);
+  const at = (x, y) => y * 4 + x;
+  return gx[at(1, 1)] === 1020 && gx[at(2, 1)] === 1020 && gx[at(0, 1)] === 0 && gy[at(1, 1)] === 0;
+});
+
+test('Sobel magnitud: borde blanco (acotado a 255) y zona plana negra', () => {
+  const step = grayImage([[0, 0, 0, 255, 255, 255]]);
+  const result = sobel(step, { mode: SobelMode.MAGNITUDE });
+  return result.getPixel(2, 0).r === 255 && result.getPixel(0, 0).r === 0 && result.getPixel(5, 0).r === 0;
+});
+
+test('Sobel dirección: gradiente hacia +x (θ = 0°) se pinta rojo; hacia +y (θ = 90°) verde-amarillo', () => {
+  const horizontal = sobel(grayImage([[0, 0, 255, 255]]), { mode: SobelMode.DIRECTION }).getPixel(1, 0);
+  const vertical = sobel(grayImage([[0], [0], [255], [255]]), { mode: SobelMode.DIRECTION }).getPixel(0, 1);
+  // H = 90°: (C, X, 0) con X = C → amarillo-verde en el límite de los sectores 1 y 2: (127, 255, 0) aprox.
+  return horizontal.r === 255 && horizontal.g === 0 && horizontal.b === 0 &&
+    vertical.g === 255 && vertical.b === 0 && vertical.r < 255;
+});
+
+// --- Previsualización reducida ---------------------------------------------
+
+test('Reducción por áreas: un bloque 2×2 de (0, 100, 200, 255) promedia exactamente', () => {
+  const source = grayImage([[0, 100], [200, 255]]);
+  const reduced = downsampleBox(source, 2);
+  return reduced.width === 1 && reduced.height === 1 && reduced.getPixel(0, 0).r === 139;
+});
+
+test('Reducción por áreas: dimensiones ⌈W/f⌉ × ⌈H/f⌉ con bloques de borde incompletos', () => {
+  const reduced = downsampleBox(noise(), 5);
+  return reduced.width === 13 && reduced.height === 13;
+});
+
+test('Reducción por áreas: los píxeles transparentes no oscurecen el promedio', () => {
+  const reduced = downsampleBox(row([[200, 0, 0, 255], [0, 0, 0, 0]]), 2);
+  const pixel = reduced.getPixel(0, 0);
+  return pixel.r === 200 && pixel.a === 128;
+});
+
+test('Recorte con contexto de escala ½: el rectángulo (10, 20, 30, 40) se aplica como (5, 10, 15, 20)', () => {
+  const result = cropBuffer(noise(), { x: 10, y: 20, width: 30, height: 40 }, { scale: 0.5 });
+  return result.width === 15 && result.height === 20;
+});
+
+test('Pipeline: apply con fuente reducida pasa la escala a las operaciones', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  pipeline.addOperation({ type: 'crop', params: { x: 0, y: 0, width: 32, height: 16 }, fn: cropBuffer, stage: OperationStage.CROP });
+  const full = pipeline.apply();
+  const preview = pipeline.apply({ source: downsampleBox(pipeline.source, 4), scale: 1 / 4 });
+  return full.width === 32 && full.height === 16 && preview.width === 8 && preview.height === 4;
 });
 
 // --- Reporte -----------------------------------------------------------------
