@@ -18,7 +18,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 |---|---|---|
 | 1 | Carga por selector y arrastrar y soltar, lienzo de dos capas | Terminada |
 | 2 | Filtros de color, pipeline no destructivo, previsualización en vivo | Terminada |
-| 3 | Rotación, reflexión, escalado, sesgado y recorte con matrices homogéneas | Pendiente |
+| 3 | Rotación, reflexión, escalado, sesgado y recorte con matrices homogéneas | Terminada |
 | 3.5 | Primitivas propias: Bresenham, DDA, círculo del punto medio, Cohen-Sutherland | Pendiente |
 | 4 | Convolución, detección de bordes con Sobel, previsualización reducida | Pendiente |
 | 5 | Sistema de partículas | Pendiente |
@@ -31,7 +31,9 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 
 - **Filtros de color:** escala de grises con variante seleccionable (BT.601, BT.709 y promedio), sepia por matriz de color, negativo, brillo, contraste, umbralización, posterización y saturación mediante conversión RGB ↔ HSV.
 - **Tablas de consulta (LUT)** en los filtros por canal: unas 3.6 veces más rápidas que el cálculo directo.
-- **Pipeline no destructivo** con orden fijo por etapa (geométricas antes que las de color).
+- **Transformaciones geométricas:** rotación en ángulo arbitrario alrededor del centro, reflexión, escalado y sesgado con matrices homogéneas 3×3 propias, compuestas en una sola matriz y aplicadas por mapeo inverso. Interpolación seleccionable: vecino más cercano o bilineal con alfa premultiplicado.
+- **Recorte interactivo** por arrastre del ratón, siempre en coordenadas de la imagen original.
+- **Pipeline no destructivo** con orden fijo por etapa: recorte, transformación afín y operaciones de píxel.
 
 El fundamento matemático de cada técnica está en [docs/tecnicas.md](docs/tecnicas.md), y las pruebas y mediciones en [docs/pruebas.md](docs/pruebas.md).
 
@@ -72,6 +74,7 @@ Después, abrir en el navegador:
 - Aplicación: <http://localhost:8000>
 - Pruebas unitarias: <http://localhost:8000/tests/>
 - Mediciones de rendimiento: <http://localhost:8000/tests/benchmark.html>
+- Comparativas visuales de la fase 3: <http://localhost:8000/tests/comparativas.html>
 
 Como alternativa, también sirve `npx vite` si se tiene Node.js instalado.
 
@@ -82,11 +85,16 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 1. Cargar una imagen con **Abrir imagen** o arrastrándola sobre el lienzo.
 2. Ajustar brillo, contraste y saturación con los deslizadores. Umbral y posterización se activan con su casilla o al mover su deslizador.
 3. Activar la escala de grises y elegir su variante en el selector; cambiarla con el filtro activo permite comparar las tres al instante. Sepia y negativo se aplican con sus botones.
-4. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
+4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela.
+5. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
 
 ## Evidencias visuales
 
-*Pendiente: capturas antes y después de cada técnica, y comparativa de las tres variantes de escala de grises.*
+Comparativas de la fase 3, generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, y una interpolación contra seis sucesivas.
+
+![Comparativas de transformaciones geométricas](docs/img/fase3-comparativas.png)
+
+*Pendiente: capturas con fotografías propias de cada técnica y comparativa de las tres variantes de escala de grises.*
 
 ## Atribución de recursos
 
