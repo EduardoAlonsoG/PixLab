@@ -78,5 +78,13 @@
   <div class="pair">
     <figure><canvas id="curves" width="320" height="320"></canvas><figcaption>Catmull-Rom y Bézier sobre (0, 0), (60, 170), (160, 40), (255, 255)</figcaption></figure>
   </div>
+
+  <h2>8. Ruido fractal: exponente de Hurst y dimensión fractal</h2>
+  <p>Mismo generador y misma semilla, distinto H. La amplitud de cada nivel de detalle decae como 2^(−i·H): con H bajo los detalles finos conservan su fuerza y la superficie es áspera (D cercano a 3); con H alto se atenúan y quedan nubes suaves (D cercano a 2).</p>
+  <div class="pair">
+    <figure><canvas id="noise-low" width="320" height="320"></canvas><figcaption id="noise-low-caption">H = 0.2</figcaption></figure>
+    <figure><canvas id="noise-mid" width="320" height="320"></canvas><figcaption id="noise-mid-caption">H = 0.5</figcaption></figure>
+    <figure><canvas id="noise-high" width="320" height="320"></canvas><figcaption id="noise-high-caption">H = 0.8</figcaption></figure>
+  </div>
 </body>
 </html>

@@ -15,7 +15,8 @@ import { bresenhamLine } from '../src/primitives/line.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
 import { Interpolation } from '../src/transforms/sampling.js';
-import { forwardMapping, parametricCircle } from './reference.js';
+import { createRandom, diamondSquare } from '../src/fractal/noise.js';
+import { estimateHurst, forwardMapping, parametricCircle } from './reference.js';
 
 /** Lado de la región que se muestra en cada panel. */
 const PANEL = 96;
@@ -218,6 +219,27 @@ function renderCurves() {
 }
 
 renderCurves();
+
+/** Figura 8: el mismo ruido con tres exponentes de Hurst, con su H estimado. */
+function renderNoise() {
+  const size = 513;
+  for (const [id, hurst] of [['noise-low', 0.2], ['noise-mid', 0.5], ['noise-high', 0.8]]) {
+    const field = diamondSquare(size, hurst, createRandom(4));
+    const panel = new ImageBuffer(CONVOLUTION_PANEL, CONVOLUTION_PANEL);
+    for (let y = 0; y < CONVOLUTION_PANEL; y++) {
+      for (let x = 0; x < CONVOLUTION_PANEL; x++) {
+        const gray = Math.round(255 * field[y * size + x]);
+        panel.setPixel(x, y, gray, gray, gray, 255);
+      }
+    }
+    document.getElementById(id).getContext('2d').putImageData(panel.toImageData(), 0, 0);
+    const estimated = estimateHurst(field, size, [2, 4, 8, 16, 32]);
+    document.getElementById(`${id}-caption`).textContent =
+      `H = ${hurst} (D = ${(3 - hurst).toFixed(1)}); estimado por variograma: H = ${estimated.toFixed(2)}`;
+  }
+}
+
+renderNoise();
 
 const midpointPixels = showCircle('circle-midpoint', midpointCircle);
 document.getElementById('circle-midpoint-caption').textContent = `Punto medio: ${midpointPixels} píxeles, cerrada`;
