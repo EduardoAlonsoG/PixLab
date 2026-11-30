@@ -426,6 +426,27 @@ body {
   margin-top: var(--space-1);
 }
 
+/* Control en una sola fila: casilla, etiqueta y selector */
+.control--inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.control__select {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.control__select:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 .button-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

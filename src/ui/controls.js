@@ -1,6 +1,6 @@
 /**
- * Panel de controles: construye los deslizadores y botones de filtros,
- * y dibuja la lista de operaciones aplicadas. Este módulo solo traduce
+ * Panel de controles: construye los deslizadores, el selector de escala de
+ * grises y los botones de filtros, y dibuja la lista de operaciones aplicadas. Este módulo solo traduce
  * eventos de la interfaz en llamadas a callbacks; no conoce el pipeline.
  */
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
@@ -60,16 +60,32 @@ export const COLOR_SLIDERS = Object.freeze([
   },
 ]);
 
+/**
+ * Escala de grises con variante seleccionable. Se activa con una casilla;
+ * cambiar la variante con el filtro activo actualiza la operación en su
+ * mismo lugar, lo que permite comparar las tres ponderaciones al instante.
+ */
+export const GRAYSCALE_CONTROL = Object.freeze({
+  type: 'grayscale',
+  label: 'Escala de grises',
+  param: 'standard',
+  initial: 'bt601',
+  options: Object.freeze([
+    { value: 'bt601', label: 'BT.601' },
+    { value: 'bt709', label: 'BT.709' },
+    { value: 'average', label: 'Promedio' },
+  ]),
+});
+
 /** Filtros de aplicación directa: cada clic agrega una operación. */
 export const COLOR_FILTERS = Object.freeze([
-  { type: 'grayscale', params: { standard: 'bt601' }, label: 'Grises BT.601' },
-  { type: 'grayscale', params: { standard: 'bt709' }, label: 'Grises BT.709' },
-  { type: 'grayscale', params: { standard: 'average' }, label: 'Grises promedio' },
   { type: 'sepia', params: {}, label: 'Sepia' },
   { type: 'invert', params: {}, label: 'Negativo' },
 ]);
 
-const GRAYSCALE_NAMES = Object.freeze({ bt601: 'BT.601', bt709: 'BT.709', average: 'promedio' });
+const GRAYSCALE_NAMES = Object.freeze(
+  Object.fromEntries(GRAYSCALE_CONTROL.options.map(({ value, label }) => [value, label])),
+);
 
 /** Texto que describe cada tipo de operación en la lista. */
 const OPERATION_LABELS = Object.freeze({
@@ -78,7 +94,7 @@ const OPERATION_LABELS = Object.freeze({
   saturation: ({ amount }) => `Saturación ${signed(amount)} %`,
   threshold: ({ level }) => `Umbral ${level}`,
   posterize: ({ levels }) => `Posterización ${levels} niveles`,
-  grayscale: ({ standard }) => `Escala de grises ${GRAYSCALE_NAMES[standard]}`,
+  grayscale: ({ standard }) => `Escala de grises (${GRAYSCALE_NAMES[standard]})`,
   sepia: () => 'Sepia',
   invert: () => 'Negativo',
 });
@@ -161,24 +177,83 @@ function createSlider(descriptor, onChange) {
 }
 
 /**
- * Construye la sección de color: deslizadores y botones de filtros.
+ * Crea la fila de un filtro con variante: casilla de activación y selector.
+ *
+ * @param {object} descriptor Descriptor con `options`, como GRAYSCALE_CONTROL.
+ * @param {(value: string|null) => void} onChange Variante elegida, o null si el filtro se desactiva.
+ * @returns {{ element: HTMLElement, reset: () => void }}
+ */
+function createVariantSelect(descriptor, onChange) {
+  const element = document.createElement('div');
+  element.className = 'control control--inline';
+
+  const selectId = `control-${descriptor.type}`;
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  toggle.className = 'control__toggle';
+  toggle.setAttribute('aria-label', `Activar ${descriptor.label.toLowerCase()}`);
+
+  const label = document.createElement('label');
+  label.className = 'control__label';
+  label.htmlFor = selectId;
+  label.textContent = descriptor.label;
+
+  const select = document.createElement('select');
+  select.id = selectId;
+  select.className = 'control__select';
+  for (const option of descriptor.options) {
+    select.add(new Option(option.label, option.value));
+  }
+  element.append(toggle, label, select);
+
+  const notify = () => {
+    element.classList.toggle('is-active', toggle.checked);
+    onChange(toggle.checked ? select.value : null);
+  };
+
+  // Elegir una variante activa el filtro, igual que mover un deslizador con casilla
+  select.addEventListener('change', () => {
+    toggle.checked = true;
+    notify();
+  });
+  toggle.addEventListener('change', notify);
+
+  const reset = () => {
+    select.value = descriptor.initial;
+    toggle.checked = false;
+    element.classList.remove('is-active');
+  };
+  reset();
+
+  return { element, reset };
+}
+
+/**
+ * Construye la sección de color: deslizadores, selector de escala de
+ * grises y botones de filtros directos.
  *
  * @param {object} options
  * @param {HTMLElement} options.slidersContainer Contenedor de los deslizadores.
+ * @param {HTMLElement} options.variantsContainer Contenedor del selector de escala de grises.
  * @param {HTMLElement} options.filtersContainer Contenedor de los botones.
- * @param {(descriptor: object, value: number|null) => void} options.onSliderChange
- *   Se invoca con el valor nuevo, o con null si el ajuste vuelve a ser neutro o se desactiva.
+ * @param {(descriptor: object, value: number|string|null) => void} options.onControlChange
+ *   Se invoca con el valor nuevo de un control con estado, o con null si vuelve a ser neutro o se desactiva.
  * @param {(filter: object) => void} options.onFilter Se invoca al pulsar un filtro directo.
- * @returns {{ resetSlider: (type: string) => void, resetAll: () => void }}
+ * @returns {{ resetControl: (type: string) => void, resetAll: () => void }}
  */
-export function createColorControls({ slidersContainer, filtersContainer, onSliderChange, onFilter }) {
-  const sliders = new Map();
+export function createColorControls({ slidersContainer, variantsContainer, filtersContainer, onControlChange, onFilter }) {
+  /** Controles con estado (deslizadores y selector), por tipo de operación. */
+  const controls = new Map();
 
   for (const descriptor of COLOR_SLIDERS) {
-    const slider = createSlider(descriptor, (value) => onSliderChange(descriptor, value));
-    sliders.set(descriptor.type, slider);
+    const slider = createSlider(descriptor, (value) => onControlChange(descriptor, value));
+    controls.set(descriptor.type, slider);
     slidersContainer.append(slider.element);
   }
+
+  const grayscale = createVariantSelect(GRAYSCALE_CONTROL, (value) => onControlChange(GRAYSCALE_CONTROL, value));
+  controls.set(GRAYSCALE_CONTROL.type, grayscale);
+  variantsContainer.append(grayscale.element);
 
   for (const filter of COLOR_FILTERS) {
     const button = document.createElement('button');
@@ -190,8 +265,8 @@ export function createColorControls({ slidersContainer, filtersContainer, onSlid
   }
 
   return {
-    resetSlider: (type) => sliders.get(type)?.reset(),
-    resetAll: () => sliders.forEach((slider) => slider.reset()),
+    resetControl: (type) => controls.get(type)?.reset(),
+    resetAll: () => controls.forEach((control) => control.reset()),
   };
 }
 

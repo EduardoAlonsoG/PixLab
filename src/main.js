@@ -67,8 +67,8 @@ const renderer = new Renderer({
 
 const pipeline = new Pipeline();
 
-/** Operación del pipeline asociada a cada deslizador activo: tipo → id. */
-const sliderOperations = new Map();
+/** Operación del pipeline asociada a cada control con estado activo: tipo → id. */
+const controlOperations = new Map();
 
 /** Evita agendar más de un recálculo por cuadro. */
 let renderScheduled = false;
@@ -147,40 +147,40 @@ function addPixelOperation(type, params) {
 }
 
 /**
- * Sincroniza un deslizador con su operación: la crea al activarse, la
- * actualiza en su misma posición al moverse y la quita al volver al
- * neutro o desactivarse.
+ * Sincroniza un control con estado (deslizador o selector) con su
+ * operación: la crea al activarse, la actualiza en su misma posición al
+ * cambiar de valor y la quita al volver al neutro o desactivarse.
  *
- * @param {{type: string, param: string}} descriptor Deslizador que cambió.
- * @param {number|null} value Valor nuevo, o null si se desactivó.
+ * @param {{type: string, param: string}} descriptor Control que cambió.
+ * @param {number|string|null} value Valor nuevo, o null si se desactivó.
  */
-function handleSliderChange(descriptor, value) {
-  const id = sliderOperations.get(descriptor.type);
+function handleControlChange(descriptor, value) {
+  const id = controlOperations.get(descriptor.type);
   if (value === null) {
     if (id !== undefined) {
       pipeline.removeOperation(id);
-      sliderOperations.delete(descriptor.type);
+      controlOperations.delete(descriptor.type);
     }
   } else if (id !== undefined) {
     pipeline.updateOperation(id, { [descriptor.param]: value });
   } else {
-    sliderOperations.set(descriptor.type, addPixelOperation(descriptor.type, { [descriptor.param]: value }));
+    controlOperations.set(descriptor.type, addPixelOperation(descriptor.type, { [descriptor.param]: value }));
   }
   scheduleRender();
 }
 
 /**
- * Quita una operación desde la lista. Si pertenecía a un deslizador,
- * el deslizador vuelve a su valor inicial.
+ * Quita una operación desde la lista. Si pertenecía a un control con
+ * estado, el control vuelve a su valor inicial.
  *
  * @param {number} id Identificador de la operación.
  */
 function removeOperation(id) {
   pipeline.removeOperation(id);
-  for (const [type, operationId] of sliderOperations) {
+  for (const [type, operationId] of controlOperations) {
     if (operationId === id) {
-      sliderOperations.delete(type);
-      colorControls.resetSlider(type);
+      controlOperations.delete(type);
+      colorControls.resetControl(type);
     }
   }
   scheduleRender();
@@ -189,15 +189,16 @@ function removeOperation(id) {
 /** Quita todas las operaciones y devuelve los controles a su estado inicial. */
 function resetOperations() {
   pipeline.clear();
-  sliderOperations.clear();
+  controlOperations.clear();
   colorControls.resetAll();
   scheduleRender();
 }
 
 const colorControls = createColorControls({
   slidersContainer: document.getElementById('color-sliders'),
+  variantsContainer: document.getElementById('color-variants'),
   filtersContainer: document.getElementById('color-filters'),
-  onSliderChange: handleSliderChange,
+  onControlChange: handleControlChange,
   onFilter: (filter) => {
     addPixelOperation(filter.type, filter.params);
     scheduleRender();
@@ -229,7 +230,7 @@ async function handleFile(file) {
 
     const sourceBuffer = ImageBuffer.fromImageElement(image);
     pipeline.setSource(sourceBuffer);
-    sliderOperations.clear();
+    controlOperations.clear();
     colorControls.resetAll();
     render();
 
