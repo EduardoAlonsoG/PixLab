@@ -21,6 +21,7 @@ import {
 } from './filters/color.js';
 import { CURVE_CHANNELS, applyToneCurve, isIdentityCurve } from './curves/toneCurve.js';
 import { applyKernel, gaussianBlur, sobel } from './filters/convolution.js';
+import { applyNoise } from './fractal/noise.js';
 import { DEFAULT_LIGHTING, ShadingModel, shade } from './lighting/phong.js';
 import { ParticleSystem } from './particles/ParticleSystem.js';
 import { cropBuffer } from './transforms/crop.js';
@@ -32,6 +33,7 @@ import {
   createCurveControls,
   createExportControls,
   createLightingControls,
+  createNoiseControls,
   createParticleControls,
   createTransformControls,
   renderOperationList,
@@ -76,6 +78,9 @@ const LIGHTING_KEY = 'lighting';
 
 /** Clave de la operación única de curva de tono. */
 const TONE_CURVE_KEY = 'toneCurve';
+
+/** Clave de la operación única de ruido fractal. */
+const NOISE_KEY = 'noise';
 
 /**
  * Previsualización reducida (CLAUDE.md, sección 4.6): mientras se arrastra
@@ -381,6 +386,8 @@ function resetControl(key) {
     resetLighting();
   } else if (key === TONE_CURVE_KEY) {
     curveControls.reset();
+  } else if (key === NOISE_KEY) {
+    noiseControls.reset();
   } else if (key !== CROP_KEY) {
     colorControls.resetControl(key);
     convolutionControls.resetControl(key);
@@ -456,6 +463,7 @@ function resetOperations() {
   convolutionControls.resetAll();
   transformControls.reset();
   curveControls.reset();
+  noiseControls.reset();
   resetLighting();
   scheduleRender();
 }
@@ -645,6 +653,13 @@ const curveControls = createCurveControls({
   onChange: handleCurveChange,
 });
 
+const noiseControls = createNoiseControls({
+  container: document.getElementById('noise-controls'),
+  onChange: (params) => {
+    syncOperation(NOISE_KEY, params, { type: NOISE_KEY, fn: applyNoise, stage: OperationStage.PIXEL });
+  },
+});
+
 const transformControls = createTransformControls({
   container: document.getElementById('transform-controls'),
   onChange: handleTransformChange,
@@ -688,6 +703,7 @@ async function handleFile(file) {
     convolutionControls.resetAll();
     transformControls.reset();
     curveControls.reset();
+    noiseControls.reset();
     resetLighting();
     renderFailed = false;
     render();
