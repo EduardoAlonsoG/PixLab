@@ -8,6 +8,7 @@
  */
 import { ImageBuffer } from '../src/core/ImageBuffer.js';
 import { SobelMode, gaussianBlur, sobel } from '../src/filters/convolution.js';
+import { DEFAULT_LIGHTING, ShadingModel, shade } from '../src/lighting/phong.js';
 import { midpointCircle } from '../src/primitives/circle.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
@@ -127,6 +128,51 @@ function showCircle(id, draw) {
   document.getElementById(id).getContext('2d').putImageData(region.toImageData(), 0, 0);
   return painted.size;
 }
+
+/**
+ * Campo de alturas en escala de grises: tres cúpulas cosenoidales sobre
+ * una base plana, h ∈ [0, 1] codificado como gris 255·h. Los anillos que
+ * se ven en el término especular son la cuantización a 8 bits de h.
+ *
+ * @returns {ImageBuffer}
+ */
+function heightPattern() {
+  const size = CONVOLUTION_PANEL;
+  const buffer = new ImageBuffer(size, size);
+  const domes = [[0.35, 0.35, 0.22], [0.72, 0.4, 0.16], [0.5, 0.75, 0.2]];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Base clara: el color de la imagen es el propio campo de alturas
+      let h = 0.6;
+      for (const [cx, cy, r] of domes) {
+        const d = Math.hypot(x / size - cx, y / size - cy) / r;
+        if (d < 1) {
+          h += 0.38 * (0.5 + 0.5 * Math.cos(Math.PI * d));
+        }
+      }
+      const gray = Math.min(255, Math.round(255 * h));
+      buffer.setPixel(x, y, gray, gray, gray, 255);
+    }
+  }
+  return buffer;
+}
+
+/** Figura 6: el modelo de iluminación término a término. */
+function renderLighting() {
+  const surface = heightPattern();
+  const light = { ...DEFAULT_LIGHTING, lightX: 0.2, lightY: 0.2, lightZ: 0.6, strength: 6 };
+  const draw = (id, params) => {
+    document.getElementById(id).getContext('2d').putImageData(shade(surface, { ...light, ...params }).toImageData(), 0, 0);
+  };
+  draw('light-normals', { model: ShadingModel.NORMALS });
+  draw('light-diffuse', { ambient: 0, diffuse: 1, specular: 0 });
+  draw('light-specular', { ambient: 0, diffuse: 0, specular: 1, shininess: 24 });
+  draw('light-full', { ambient: 0.25, diffuse: 0.9, specular: 0.6, shininess: 24 });
+  draw('light-phong', { ambient: 0.25, diffuse: 0.9, specular: 0.6, shininess: 24, model: ShadingModel.PHONG });
+  draw('light-blinn96', { ambient: 0.25, diffuse: 0.9, specular: 0.6, shininess: 96 });
+}
+
+renderLighting();
 
 const midpointPixels = showCircle('circle-midpoint', midpointCircle);
 document.getElementById('circle-midpoint-caption').textContent = `Punto medio: ${midpointPixels} píxeles, cerrada`;

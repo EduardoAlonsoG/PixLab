@@ -61,5 +61,16 @@
     <figure><canvas id="conv-magnitude" width="320" height="320"></canvas><figcaption>Sobel: magnitud √(Gx² + Gy²)</figcaption></figure>
     <figure><canvas id="conv-direction" width="320" height="320"></canvas><figcaption>Sobel: dirección como matiz</figcaption></figure>
   </div>
+
+  <h2>6. Modelo de iluminación de Phong término a término</h2>
+  <p>Campo de alturas de tres cúpulas iluminado por una luz puntual arriba a la izquierda. Anular cada término muestra su papel; con el mismo n, el brillo de Blinn-Phong es más ancho que el de Phong (≈ 4 veces el exponente para igualarlo). Los anillos del término especular son la cuantización a 8 bits de la altura.</p>
+  <div class="pair">
+    <figure><canvas id="light-normals" width="320" height="320"></canvas><figcaption>Mapa de normales: 255·(N + 1)/2</figcaption></figure>
+    <figure><canvas id="light-diffuse" width="320" height="320"></canvas><figcaption>Solo difuso: kd·max(0, N·L)</figcaption></figure>
+    <figure><canvas id="light-specular" width="320" height="320"></canvas><figcaption>Solo especular: ks·max(0, N·H)ⁿ, n = 24</figcaption></figure>
+    <figure><canvas id="light-full" width="320" height="320"></canvas><figcaption>Completo, Blinn-Phong, n = 24</figcaption></figure>
+    <figure><canvas id="light-phong" width="320" height="320"></canvas><figcaption>Completo, Phong, n = 24</figcaption></figure>
+    <figure><canvas id="light-blinn96" width="320" height="320"></canvas><figcaption>Completo, Blinn-Phong, n = 96</figcaption></figure>
+  </div>
 </body>
 </html>
