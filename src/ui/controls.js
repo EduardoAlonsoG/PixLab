@@ -6,6 +6,7 @@
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
 import { SobelMode } from '../filters/convolution.js';
 import { KERNELS, gaussianRadius } from '../filters/kernels.js';
+import { DEFAULT_LIGHTING, ShadingModel } from '../lighting/phong.js';
 import { PRESETS } from '../particles/presets.js';
 import { Interpolation } from '../transforms/sampling.js';
 import { CHANNEL_MAX, CHANNEL_MIN } from '../utils/clamp.js';
@@ -229,6 +230,7 @@ export const CONVOLUTION_FILTERS = Object.freeze([
 /** Texto que describe cada tipo de operación en la lista. */
 const OPERATION_LABELS = Object.freeze({
   crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
+  lighting: describeLighting,
   transform: describeTransform,
   kernel: ({ kernel }) => KERNELS[kernel].label,
   gaussian: ({ sigma }) => `Desenfoque gaussiano σ ${sigma.toFixed(1)}`,
@@ -574,6 +576,128 @@ export function createTransformControls({ container, onChange }) {
       flips.flipY = false;
       flipControls.forEach((checkbox) => { checkbox.checked = false; });
       select.value = Interpolation.BILINEAR;
+    },
+  };
+}
+
+/** Nombres de los modelos de sombreado para la interfaz. */
+const SHADING_NAMES = Object.freeze({
+  [ShadingModel.BLINN_PHONG]: 'Blinn-Phong',
+  [ShadingModel.PHONG]: 'Phong',
+  [ShadingModel.NORMALS]: 'Mapa de normales',
+});
+
+/** Los deslizadores de fuerza del relieve trabajan en décimas. */
+const STRENGTH_TENTHS = 10;
+
+/**
+ * Deslizadores de la iluminación. `param` es el nombre del parámetro de
+ * shade() y `toParam` convierte el valor entero del deslizador.
+ */
+export const LIGHTING_SLIDERS = Object.freeze([
+  {
+    type: 'strength', label: 'Relieve', min: 0, max: 100, initial: Math.round(DEFAULT_LIGHTING.strength * STRENGTH_TENTHS),
+    toParam: (value) => value / STRENGTH_TENTHS, format: (value) => (value / STRENGTH_TENTHS).toFixed(1),
+  },
+  {
+    type: 'lightZ', label: 'Altura de la luz', min: 5, max: 200, initial: Math.round(DEFAULT_LIGHTING.lightZ * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+  {
+    type: 'ambient', label: 'Ambiental ka', min: 0, max: 100, initial: Math.round(DEFAULT_LIGHTING.ambient * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+  {
+    type: 'diffuse', label: 'Difusa kd', min: 0, max: 200, initial: Math.round(DEFAULT_LIGHTING.diffuse * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+  {
+    type: 'specular', label: 'Especular ks', min: 0, max: 200, initial: Math.round(DEFAULT_LIGHTING.specular * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+  {
+    type: 'shininess', label: 'Brillo n', min: 1, max: 128, initial: DEFAULT_LIGHTING.shininess,
+    toParam: (value) => value, format: String,
+  },
+]);
+
+/**
+ * Texto de una operación de iluminación para la lista.
+ *
+ * @param {object} params Parámetros de shade().
+ * @returns {string}
+ */
+function describeLighting(params) {
+  if (params.model === ShadingModel.NORMALS) {
+    return `Iluminación: mapa de normales (relieve ${params.strength.toFixed(1)})`;
+  }
+  return `Iluminación ${SHADING_NAMES[params.model]}: ka ${params.ambient.toFixed(2)}, ` +
+    `kd ${params.diffuse.toFixed(2)}, ks ${params.specular.toFixed(2)}, n ${params.shininess}`;
+}
+
+/**
+ * Construye la sección de iluminación: casilla de activación, modelo de
+ * sombreado y deslizadores del relieve, la altura de la luz y los
+ * coeficientes del modelo. La posición de la luz no está aquí: se mueve
+ * arrastrando sobre la imagen (LightTool).
+ *
+ * @param {object} options
+ * @param {HTMLElement} options.container Contenedor de los controles.
+ * @param {(params: object|null) => void} options.onChange Parámetros del modelo, o null si se desactiva.
+ * @returns {{ reset: () => void }}
+ */
+export function createLightingControls({ container, onChange }) {
+  const values = {};
+  const { element: toggleRow, checkbox: toggle } = createCheckbox('Activar');
+  const select = document.createElement('select');
+  select.id = 'control-shading';
+  select.className = 'control__select';
+  select.setAttribute('aria-label', 'Modelo de sombreado');
+  for (const [model, name] of Object.entries(SHADING_NAMES)) {
+    select.add(new Option(name, model));
+  }
+  const header = document.createElement('div');
+  header.className = 'control control--inline';
+  toggleRow.classList.add('control__label');
+  header.append(toggleRow, select);
+
+  const notify = () => {
+    if (!toggle.checked) {
+      onChange(null);
+      return;
+    }
+    const params = { model: select.value };
+    for (const descriptor of LIGHTING_SLIDERS) {
+      params[descriptor.type] = descriptor.toParam(values[descriptor.type]);
+    }
+    onChange(params);
+  };
+
+  const sliders = LIGHTING_SLIDERS.map((descriptor) => {
+    values[descriptor.type] = descriptor.initial;
+    return createSlider(descriptor, (value) => {
+      values[descriptor.type] = value;
+      // Mover un deslizador activa la iluminación, como con el umbral
+      toggle.checked = true;
+      notify();
+    });
+  });
+
+  toggle.addEventListener('change', notify);
+  select.addEventListener('change', () => {
+    toggle.checked = true;
+    notify();
+  });
+  container.append(header, ...sliders.map((slider) => slider.element));
+
+  return {
+    reset: () => {
+      toggle.checked = false;
+      select.value = DEFAULT_LIGHTING.model;
+      LIGHTING_SLIDERS.forEach((descriptor, index) => {
+        values[descriptor.type] = descriptor.initial;
+        sliders[index].reset();
+      });
     },
   };
 }

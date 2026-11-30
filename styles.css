@@ -168,7 +168,8 @@ body {
   pointer-events: none;
 }
 
-/* Herramienta de recorte: el escenario recibe los eventos del puntero */
+/* Herramientas de recorte y de luz: el escenario recibe los eventos del puntero */
+.stage.is-lighting,
 .stage.is-cropping {
   cursor: crosshair;
   touch-action: none;
