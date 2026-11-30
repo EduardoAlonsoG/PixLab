@@ -81,6 +81,16 @@ import {
   shear,
   translate,
 } from '../src/transforms/matrix.js';
+import {
+  IDENTITY_CORNERS,
+  applyHomography,
+  homographyFromPoints,
+  isConvexQuad,
+  isIdentityPerspective,
+  rectifiedSize,
+  rectifyPerspective,
+  solveLinearSystem,
+} from '../src/transforms/homography.js';
 import { Interpolation, downsampleBox, sampleBilinear } from '../src/transforms/sampling.js';
 import { computeHistogram } from '../src/ui/histogram.js';
 
@@ -1458,6 +1468,126 @@ test('Histograma: posterizar a 4 niveles deja a lo sumo 4 barras por canal (0, 8
 test('Histograma: imagen totalmente transparente → sin píxeles contados', () => {
   const h = computeHistogram(row([[10, 20, 30, 0], [40, 50, 60, 0]]));
   return h.count === 0 && h.lumaMean === 0 && h.lumaDeviation === 0;
+});
+
+// --- Corrección de perspectiva (homografía) --------------------------------------
+
+const near = (a, b, tolerance = 1e-9) => Math.abs(a - b) <= tolerance;
+
+test('Eliminación gaussiana: 2x + y − z = 8, −3x − y + 2z = −11, −2x + y + 2z = −3 → (2, 3, −1)', () => {
+  const [x, y, z] = solveLinearSystem([[2, 1, -1], [-3, -1, 2], [-2, 1, 2]], [8, -11, -3]);
+  return near(x, 2) && near(y, 3) && near(z, -1);
+});
+
+test('Eliminación gaussiana: el pivoteo parcial resuelve un sistema con a₁₁ = 0 (y = 3, x = 5)', () => {
+  const [x, y] = solveLinearSystem([[0, 1], [1, 0]], [3, 5]);
+  return near(x, 5) && near(y, 3);
+});
+
+test('Eliminación gaussiana: un sistema singular se rechaza', () => {
+  try {
+    solveLinearSystem([[1, 2], [2, 4]], [1, 2]);
+    return false;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
+});
+
+test('Homografía del cuadrado unitario a uno escalado ×2 y trasladado (1, 1): H = [2 0 1; 0 2 1; 0 0 1]', () => {
+  const h = homographyFromPoints(IDENTITY_CORNERS, [[1, 1], [3, 1], [3, 3], [1, 3]]);
+  return [2, 0, 1, 0, 2, 1, 0, 0, 1].every((value, k) => near(h[k], value));
+});
+
+test('Homografía a un trapecio: lleva cada esquina a la suya y tiene fila proyectiva (h31, h32) ≠ 0', () => {
+  const trapezoid = [[0, 0], [4, 0], [3, 2], [1, 2]];
+  const h = homographyFromPoints(IDENTITY_CORNERS, trapezoid);
+  const mapped = IDENTITY_CORNERS.map(([x, y]) => applyToPoint(h, x, y));
+  return mapped.every((point, k) => near(point.x, trapezoid[k][0]) && near(point.y, trapezoid[k][1])) &&
+    (Math.abs(h[6]) > 1e-6 || Math.abs(h[7]) > 1e-6);
+});
+
+test('Homografía: el centro del cuadrado va al cruce de las diagonales del trapecio, (2, 4/3), no a su centroide (2, 1)', () => {
+  const h = homographyFromPoints(IDENTITY_CORNERS, [[0, 0], [4, 0], [3, 2], [1, 2]]);
+  const center = applyToPoint(h, 0.5, 0.5);
+  return near(center.x, 2) && near(center.y, 4 / 3);
+});
+
+test('Cuadrilátero convexo: cuadrado sí; cruzado (moño), con esquina hacia dentro o con tres alineados no', () =>
+  isConvexQuad([[0, 0], [1, 0], [1, 1], [0, 1]]) &&
+  !isConvexQuad([[0, 0], [1, 0], [0, 1], [1, 1]]) &&
+  !isConvexQuad([[0, 0], [4, 0], [1, 1], [0, 4]]) &&
+  !isConvexQuad([[0, 0], [1, 0], [2, 0], [0, 1]]));
+
+test('Tamaño rectificado del trapecio (0,0) (4,0) (3,2) (1,2): ancho max(4, 2) = 4, alto round(√5) = 2', () => {
+  const size = rectifiedSize([[0, 0], [4, 0], [3, 2], [1, 2]]);
+  return size.width === 4 && size.height === 2;
+});
+
+/**
+ * Ruido opaco: la bilineal trabaja con color premultiplicado, así que en
+ * un píxel de alfa 0 el color no se conserva y no sirve para comparar
+ * resultados exactos.
+ *
+ * @returns {ImageBuffer}
+ */
+function opaqueNoise() {
+  const buffer = noise();
+  for (let i = 3; i < buffer.data.length; i += 4) {
+    buffer.data[i] = 255;
+  }
+  return buffer;
+}
+
+test('Perspectiva con las esquinas de la imagen: identidad exacta', () => {
+  const source = opaqueNoise();
+  const result = rectifyPerspective(source, { corners: IDENTITY_CORNERS, interpolation: Interpolation.BILINEAR });
+  return isIdentityPerspective({ corners: IDENTITY_CORNERS }) &&
+    result.width === source.width && result.height === source.height &&
+    result.data.every((value, i) => value === source.data[i]);
+});
+
+test('Perspectiva sobre un rectángulo alineado (¼ a ¾) equivale a recortarlo, píxel a píxel', () => {
+  const source = opaqueNoise();
+  const corners = [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]];
+  const result = rectifyPerspective(source, { corners, interpolation: Interpolation.BILINEAR });
+  const crop = cropBuffer(source, { x: 16, y: 16, width: 32, height: 32 });
+  return !isIdentityPerspective({ corners }) && result.width === 32 && result.height === 32 &&
+    result.data.every((value, i) => value === crop.data[i]);
+});
+
+test('Perspectiva: deformar un degradado R = 4x, G = 4y con H y rectificarlo lo recupera (error medio < 1.5)', () => {
+  const size = 64;
+  const gradient = new ImageBuffer(size, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      gradient.setPixel(x, y, 4 * x, 4 * y, 0, 255);
+    }
+  }
+  const quad = [[0.15, 0.1], [0.8, 0.2], [0.9, 0.85], [0.05, 0.75]];
+  const rectangle = [[0, 0], [size, 0], [size, size], [0, size]];
+  const warpCorners = quad.map(([x, y]) => [x * size, y * size]);
+  const warped = applyHomography(gradient, homographyFromPoints(rectangle, warpCorners), size, size);
+  const restored = rectifyPerspective(warped, { corners: quad, interpolation: Interpolation.BILINEAR });
+  // Valor esperado en el punto continuo X del original (centros en i + 0.5): 4·(X − 0.5), acotado al borde
+  const expected = (coordinate) => 4 * Math.min(size - 1, Math.max(0, coordinate - 0.5));
+  let error = 0;
+  for (let y = 0; y < restored.height; y++) {
+    for (let x = 0; x < restored.width; x++) {
+      const { r, g } = restored.getPixel(x, y);
+      error += Math.abs(r - expected(((x + 0.5) * size) / restored.width)) +
+        Math.abs(g - expected(((y + 0.5) * size) / restored.height));
+    }
+  }
+  return error / (2 * restored.width * restored.height) < 1.5;
+});
+
+test('Perspectiva con un cuadrilátero no convexo: se rechaza', () => {
+  try {
+    rectifyPerspective(noise(), { corners: [[0, 0], [1, 0], [0, 1], [1, 1]], interpolation: Interpolation.BILINEAR });
+    return false;
+  } catch (error) {
+    return error instanceof RangeError;
+  }
 });
 
 // --- Memorización del pipeline -------------------------------------------------
