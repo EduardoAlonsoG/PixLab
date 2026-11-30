@@ -26,6 +26,9 @@ const RAY_INTENSITY = 0.8;
 /** Radio mínimo de dibujo, para que las partículas pequeñas no desaparezcan al reducir la escala. */
 const MIN_RADIUS = 0.5;
 
+/** Paso fijo del precalentamiento: 30 pasos por segundo simulado. */
+const PREWARM_STEP_SECONDS = 1 / 30;
+
 export class ParticleSystem {
   /**
    * @param {object} [options]
@@ -169,6 +172,21 @@ export class ParticleSystem {
   step(dt) {
     this.emit(dt);
     this.update(dt);
+  }
+
+  /**
+   * Precalentamiento: simula sin dibujar los segundos que indique el
+   * preajuste, con pasos fijos, para que el efecto aparezca ya en su
+   * estado estacionario (la nieve cubriendo la imagen, el bokeh poblado)
+   * en lugar de irse llenando desde cero.
+   *
+   * @param {number} [stepSeconds] Paso fijo de la simulación.
+   */
+  prewarm(stepSeconds = PREWARM_STEP_SECONDS) {
+    const steps = Math.ceil((this.preset?.prewarmSeconds ?? 0) / stepSeconds);
+    for (let i = 0; i < steps; i++) {
+      this.step(stepSeconds);
+    }
   }
 
   /**

@@ -9,6 +9,7 @@
  * - intensity(distance, radius): forma de la partícula, en [0, 1].
  * - rays: longitud relativa de los rayos en cruz (0 = sin rayos).
  * - blend: modo de composición (BlendMode).
+ * - prewarmSeconds: segundos que se simulan al activarlo (precalentamiento).
  *
  * Las magnitudes se expresan como fracciones del lado menor S de la
  * imagen (o de su área), para que el efecto sea igual a cualquier tamaño.
@@ -88,6 +89,7 @@ export const PRESETS = Object.freeze({
   snow: Object.freeze({
     label: 'Nieve',
     blend: BlendMode.OVER,
+    prewarmSeconds: 8,
     rays: 0,
     rate: (bounds) => 0.06 * bounds.width,
     spawn(particle, bounds, random) {
@@ -124,6 +126,7 @@ export const PRESETS = Object.freeze({
   sparkles: Object.freeze({
     label: 'Destellos',
     blend: BlendMode.ADDITIVE,
+    prewarmSeconds: 1,
     rays: 2.5,
     rate: (bounds) => (150 * bounds.width * bounds.height) / PIXELS_PER_MEGAPIXEL,
     spawn(particle, bounds, random) {
@@ -163,8 +166,9 @@ export const PRESETS = Object.freeze({
   bokeh: Object.freeze({
     label: 'Bokeh',
     blend: BlendMode.ADDITIVE,
+    prewarmSeconds: 8,
     rays: 0,
-    rate: (bounds) => (4 * bounds.width * bounds.height) / PIXELS_PER_MEGAPIXEL,
+    rate: (bounds) => (12 * bounds.width * bounds.height) / PIXELS_PER_MEGAPIXEL,
     spawn(particle, bounds, random) {
       const s = shortSide(bounds);
       particle.size = s * between(random, 0.03, 0.08);
