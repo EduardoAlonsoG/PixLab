@@ -7,10 +7,11 @@
  * de cuantización y permite modificar o quitar cualquier operación.
  *
  * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero el recorte,
- * después la transformación afín y al final las operaciones de píxel
- * (color, iluminación, curvas, ruido y convolución). Así, las coordenadas
- * del recorte y de la transformación se refieren siempre al espacio de la
- * imagen original. Dentro de cada etapa se respeta el orden en que el
+ * después la corrección de perspectiva, la transformación afín y al final
+ * las operaciones de píxel (color, iluminación, curvas, ruido y
+ * convolución). Así, las coordenadas del recorte se refieren siempre al
+ * espacio de la imagen original, y las de la perspectiva al de la imagen
+ * recortada. Dentro de cada etapa se respeta el orden en que el
  * usuario agregó las operaciones.
  */
 
@@ -18,6 +19,8 @@
 export const OperationStage = Object.freeze({
   /** Recorte rectangular, en coordenadas de la imagen original. */
   CROP: 'crop',
+  /** Corrección de perspectiva, con esquinas relativas a la imagen recortada. */
+  PERSPECTIVE: 'perspective',
   /** Rotación, reflexión, escalado y sesgado: cambian la posición de los píxeles. */
   GEOMETRY: 'geometry',
   /** Color, iluminación, curvas, ruido y convolución: cambian el valor de los píxeles. */
@@ -27,8 +30,9 @@ export const OperationStage = Object.freeze({
 /** Rango de cada etapa en el orden de aplicación. */
 const STAGE_RANK = Object.freeze({
   [OperationStage.CROP]: 0,
-  [OperationStage.GEOMETRY]: 1,
-  [OperationStage.PIXEL]: 2,
+  [OperationStage.PERSPECTIVE]: 1,
+  [OperationStage.GEOMETRY]: 2,
+  [OperationStage.PIXEL]: 3,
 });
 
 /**
@@ -117,6 +121,31 @@ export class Pipeline {
     }
     operation.params = { ...operation.params, ...params };
     return true;
+  }
+
+  /**
+   * Copia de la lista de operaciones sin sus funciones, apta para
+   * serializarse (historial de deshacer y rehacer).
+   *
+   * @returns {Array<{id: number, type: string, params: object, stage: string}>}
+   */
+  snapshot() {
+    return this.operations.map(({ id, type, params, stage }) => ({ id, type, params: structuredClone(params), stage }));
+  }
+
+  /**
+   * Sustituye la lista de operaciones por la de un estado guardado,
+   * conservando sus identificadores. `resolve` devuelve la función de cada
+   * tipo, que no se guarda en el estado.
+   *
+   * @param {Array<{id: number, type: string, params: object, stage: string}>} operations
+   * @param {(type: string) => Function} resolve Función de cada tipo de operación.
+   */
+  restore(operations, resolve) {
+    this.operations = operations.map(({ id, type, params, stage }) => ({
+      id, type, params: structuredClone(params), fn: resolve(type), stage,
+    }));
+    this.nextId = Math.max(this.nextId, ...operations.map(({ id }) => id + 1));
   }
 
   /** Quita todas las operaciones; la imagen original se conserva. */
