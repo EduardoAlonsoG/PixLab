@@ -7,6 +7,7 @@ import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/
 import { SobelMode } from '../filters/convolution.js';
 import { KERNELS, gaussianRadius } from '../filters/kernels.js';
 import { CurveMethod, isIdentityCurve } from '../curves/toneCurve.js';
+import { DEFAULT_NOISE, NoiseBlend } from '../fractal/noise.js';
 import { DEFAULT_LIGHTING, ShadingModel } from '../lighting/phong.js';
 import { CurveEditor } from './curveEditor.js';
 import { PRESETS } from '../particles/presets.js';
@@ -234,6 +235,7 @@ const OPERATION_LABELS = Object.freeze({
   crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
   lighting: describeLighting,
   toneCurve: describeToneCurve,
+  noise: describeNoise,
   transform: describeTransform,
   kernel: ({ kernel }) => KERNELS[kernel].label,
   gaussian: ({ sigma }) => `Desenfoque gaussiano σ ${sigma.toFixed(1)}`,
@@ -643,6 +645,118 @@ export function createCurveControls({ canvas, channels, method, resetButton, onC
       editor.method = CurveMethod.CATMULL_ROM;
       selectChannel('master');
       editor.resetCurves();
+    },
+  };
+}
+
+/** Nombres de los modos de mezcla del ruido. */
+const NOISE_BLEND_NAMES = Object.freeze({
+  [NoiseBlend.OVERLAY]: 'Superposición',
+  [NoiseBlend.MULTIPLY]: 'Multiplicar',
+  [NoiseBlend.SCREEN]: 'Pantalla',
+});
+
+/** Dimensión fractal de la superficie: D = 3 − H. */
+const SURFACE_DIMENSION = 3;
+
+/** Deslizadores del ruido fractal, en centésimas. */
+export const NOISE_SLIDERS = Object.freeze([
+  {
+    type: 'hurst', label: 'Rugosidad H', min: 0, max: 100, initial: Math.round(DEFAULT_NOISE.hurst * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS,
+    format: (value) => `H ${(value / HUNDREDTHS).toFixed(2)} · D = ${(SURFACE_DIMENSION - value / HUNDREDTHS).toFixed(2)}`,
+  },
+  {
+    type: 'intensity', label: 'Intensidad', min: 0, max: 100, initial: Math.round(DEFAULT_NOISE.intensity * HUNDREDTHS),
+    toParam: (value) => value / HUNDREDTHS, format: (value) => `${value} %`,
+  },
+]);
+
+/**
+ * Texto de una operación de ruido fractal para la lista.
+ *
+ * @param {object} params Parámetros de applyNoise().
+ * @returns {string}
+ */
+function describeNoise(params) {
+  return `Ruido fractal: H ${params.hurst.toFixed(2)} (D = ${(SURFACE_DIMENSION - params.hurst).toFixed(2)}), ` +
+    `${NOISE_BLEND_NAMES[params.mode].toLowerCase()} ${Math.round(params.intensity * HUNDREDTHS)} %`;
+}
+
+/**
+ * Construye la sección de ruido fractal: casilla de activación, modo de
+ * mezcla, rugosidad (exponente de Hurst) e intensidad, y un botón que
+ * genera una semilla nueva.
+ *
+ * @param {object} options
+ * @param {HTMLElement} options.container Contenedor de los controles.
+ * @param {(params: object|null) => void} options.onChange Parámetros del ruido, o null si se desactiva.
+ * @returns {{ reset: () => void }}
+ */
+export function createNoiseControls({ container, onChange }) {
+  const values = {};
+  let seed = DEFAULT_NOISE.seed;
+  const { element: toggleRow, checkbox: toggle } = createCheckbox('Activar');
+  const select = document.createElement('select');
+  select.id = 'control-noise-mode';
+  select.className = 'control__select';
+  select.setAttribute('aria-label', 'Modo de mezcla del ruido');
+  for (const [mode, name] of Object.entries(NOISE_BLEND_NAMES)) {
+    select.add(new Option(name, mode));
+  }
+  const header = document.createElement('div');
+  header.className = 'control control--inline';
+  toggleRow.classList.add('control__label');
+  header.append(toggleRow, select);
+
+  const notify = () => {
+    if (!toggle.checked) {
+      onChange(null);
+      return;
+    }
+    const params = { mode: select.value, seed };
+    for (const descriptor of NOISE_SLIDERS) {
+      params[descriptor.type] = descriptor.toParam(values[descriptor.type]);
+    }
+    onChange(params);
+  };
+  const activate = () => {
+    toggle.checked = true;
+    notify();
+  };
+
+  const sliders = NOISE_SLIDERS.map((descriptor) => {
+    values[descriptor.type] = descriptor.initial;
+    return createSlider(descriptor, (value) => {
+      values[descriptor.type] = value;
+      activate();
+    });
+  });
+
+  const reseed = document.createElement('button');
+  reseed.type = 'button';
+  reseed.className = 'button';
+  reseed.id = 'noise-seed';
+  reseed.textContent = 'Nueva semilla';
+  reseed.addEventListener('click', () => {
+    // Semilla entera de 32 bits; la única fuente de azar no reproducible del ruido
+    seed = Math.floor(Math.random() * 2 ** 32);
+    activate();
+  });
+
+  toggle.addEventListener('change', notify);
+  select.addEventListener('change', activate);
+  container.append(header, ...sliders.map((slider) => slider.element), reseed);
+
+  return {
+    reset: () => {
+      toggle.checked = false;
+      select.value = DEFAULT_NOISE.mode;
+      seed = DEFAULT_NOISE.seed;
+      NOISE_SLIDERS.forEach((descriptor, index) => {
+        values[descriptor.type] = descriptor.initial;
+        sliders[index].reset();
+      });
     },
   };
 }
