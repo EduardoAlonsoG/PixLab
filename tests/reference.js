@@ -1,0 +1,85 @@
+/**
+ * Implementaciones de referencia que la aplicación NO usa. Existen solo
+ * para comparar contra ellas en las mediciones y en las figuras del
+ * documento, y así justificar con datos las decisiones de diseño.
+ */
+import { ImageBuffer } from '../src/core/ImageBuffer.js';
+import { boundingBox } from '../src/transforms/geometry.js';
+import { applyToPoint, invert, multiply, translate } from '../src/transforms/matrix.js';
+
+const PIXEL_CENTER = 0.5;
+
+/**
+ * Transformación por MAPEO DIRECTO: recorre los píxeles de origen, los
+ * transforma con M y escribe en el píxel de destino donde caen. Es la
+ * técnica que el proyecto descarta, porque deja huecos.
+ *
+ * @param {ImageBuffer} buffer Imagen de origen.
+ * @param {number[]} matrix Matriz afín 3x3.
+ * @returns {{ result: ImageBuffer, holes: number, covered: number }}
+ *   Imagen resultante, píxeles sin escribir dentro de la región
+ *   transformada y total de píxeles de esa región.
+ */
+export function forwardMapping(buffer, matrix) {
+  const box = boundingBox(matrix, buffer.width, buffer.height);
+  const placed = multiply(translate(-box.minX, -box.minY), matrix);
+  const result = new ImageBuffer(box.width, box.height);
+  const written = new Uint8Array(box.width * box.height);
+
+  for (let y = 0; y < buffer.height; y++) {
+    for (let x = 0; x < buffer.width; x++) {
+      const point = applyToPoint(placed, x + PIXEL_CENTER, y + PIXEL_CENTER);
+      const xd = Math.floor(point.x);
+      const yd = Math.floor(point.y);
+      if (xd >= 0 && yd >= 0 && xd < box.width && yd < box.height) {
+        const source = (y * buffer.width + x) * 4;
+        const target = (yd * box.width + xd) * 4;
+        result.data.set(buffer.data.subarray(source, source + 4), target);
+        written[yd * box.width + xd] = 1;
+      }
+    }
+  }
+
+  // Un hueco es un píxel de destino cuyo centro cae dentro de la imagen
+  // transformada (su preimagen está en el origen) pero que nadie escribió
+  const inverse = invert(placed);
+  let holes = 0;
+  let covered = 0;
+  for (let yd = 0; yd < box.height; yd++) {
+    for (let xd = 0; xd < box.width; xd++) {
+      const back = applyToPoint(inverse, xd + PIXEL_CENTER, yd + PIXEL_CENTER);
+      if (back.x >= 0 && back.y >= 0 && back.x < buffer.width && back.y < buffer.height) {
+        covered++;
+        holes += written[yd * box.width + xd] === 0 ? 1 : 0;
+      }
+    }
+  }
+  return { result, holes, covered };
+}
+
+/**
+ * Energía de alta frecuencia: promedio de la diferencia absoluta de luma
+ * entre píxeles vecinos horizontales en una ventana central. Una imagen
+ * más borrosa tiene bordes más suaves y, por lo tanto, menor energía.
+ *
+ * Fórmula: E = (1/N) · Σ |Y(x+1, y) − Y(x, y)|
+ *
+ * @param {ImageBuffer} buffer
+ * @param {number} size Lado de la ventana central.
+ * @returns {number}
+ */
+export function highFrequencyEnergy(buffer, size) {
+  const x0 = Math.floor((buffer.width - size) / 2);
+  const y0 = Math.floor((buffer.height - size) / 2);
+  const luma = (x, y) => {
+    const i = (y * buffer.width + x) * 4;
+    return 0.299 * buffer.data[i] + 0.587 * buffer.data[i + 1] + 0.114 * buffer.data[i + 2];
+  };
+  let total = 0;
+  for (let y = y0; y < y0 + size; y++) {
+    for (let x = x0; x < x0 + size - 1; x++) {
+      total += Math.abs(luma(x + 1, y) - luma(x, y));
+    }
+  }
+  return total / (size * (size - 1));
+}

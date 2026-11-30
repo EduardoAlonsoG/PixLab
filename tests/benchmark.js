@@ -1,5 +1,7 @@
 /**
- * Mediciones de tiempo de los filtros de color según el número de píxeles.
+ * Mediciones de tiempo de los filtros de color y de las transformaciones
+ * según el número de píxeles, más los experimentos que justifican el mapeo
+ * inverso y la composición de matrices en una sola interpolación.
  * Cada filtro se ejecuta una vez de calentamiento (para que el compilador
  * JIT optimice el ciclo) y luego RUNS veces; se reporta la mediana.
  *
@@ -16,8 +18,12 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import { cropBuffer } from '../src/transforms/crop.js';
+import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
+import { Interpolation } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
+import { forwardMapping, highFrequencyEnergy } from './reference.js';
 
 /** Resoluciones de prueba de CLAUDE.md, sección 6. */
 const SIZES = [
@@ -82,26 +88,94 @@ function noiseBuffer(width, height) {
   return buffer;
 }
 
-const header = ['Filtro', ...SIZES.map(([w, h]) => `${w}×${h}`), 'ms / MP (4000×3000)'];
-const rows = [header, header.map(() => '---')];
 const buffers = SIZES.map(([w, h]) => noiseBuffer(w, h));
 
-for (const [name, run] of FILTERS) {
-  const medians = buffers.map((buffer) => {
-    run(buffer);
-    const samples = Array.from({ length: RUNS }, () => measure(() => run(buffer)).ms);
-    return median(samples);
-  });
-  const largest = buffers[buffers.length - 1];
-  const megapixels = (largest.width * largest.height) / PIXELS_PER_MEGAPIXEL;
-  rows.push([
-    name,
-    ...medians.map((ms) => ms.toFixed(1)),
-    (medians[medians.length - 1] / megapixels).toFixed(2),
-  ]);
+/**
+ * Mide una lista de casos sobre las tres resoluciones y produce una tabla
+ * en Markdown. La columna ms/MP se calcula con los píxeles de ORIGEN.
+ *
+ * @param {string} title Encabezado de la primera columna.
+ * @param {Array<[string, (buffer: ImageBuffer) => ImageBuffer]>} cases Nombre y función de cada caso.
+ * @returns {string}
+ */
+function timingTable(title, cases) {
+  const header = [title, ...SIZES.map(([w, h]) => `${w}×${h}`), 'ms / MP (4000×3000)'];
+  const rows = [header, header.map(() => '---')];
+  for (const [name, run] of cases) {
+    const medians = buffers.map((buffer) => {
+      run(buffer);
+      const samples = Array.from({ length: RUNS }, () => measure(() => run(buffer)).ms);
+      return median(samples);
+    });
+    const largest = buffers[buffers.length - 1];
+    const megapixels = (largest.width * largest.height) / PIXELS_PER_MEGAPIXEL;
+    rows.push([name, ...medians.map((ms) => ms.toFixed(1)), (medians[medians.length - 1] / megapixels).toFixed(2)]);
+  }
+  return rows.map((cells) => `| ${cells.join(' | ')} |`).join('\n');
+}
+
+const TRANSFORMS = [
+  ['Rotación 30°, vecino más cercano', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, rotation: 30, interpolation: Interpolation.NEAREST })],
+  ['Rotación 30°, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, rotation: 30 })],
+  ['Reflexión horizontal, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, flipX: true })],
+  ['Escala 50 %, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, scaleX: 0.5, scaleY: 0.5 })],
+  ['Sesgado X 0.3, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, shearX: 0.3 })],
+  ['Recorte de la mitad central', (b) => cropBuffer(b, { x: b.width / 4, y: b.height / 4, width: b.width / 2, height: b.height / 2 })],
+];
+
+/**
+ * Huecos del mapeo directo frente al inverso en rotaciones de distintos ángulos.
+ *
+ * @returns {string}
+ */
+function holesTable() {
+  const source = buffers[1];
+  const rows = ['| Ángulo | Píxeles de la región | Huecos, mapeo directo | % | Huecos, mapeo inverso (por construcción) |', '| --- | --- | --- | --- | --- |'];
+  for (const angle of [0, 10, 30, 45, 90]) {
+    const matrix = buildTransformMatrix(source.width, source.height, { ...IDENTITY_TRANSFORM, rotation: angle });
+    const { holes, covered } = forwardMapping(source, matrix);
+    rows.push(`| ${angle}° | ${covered} | ${holes} | ${((holes / covered) * 100).toFixed(2)} | 0 |`);
+  }
+  return rows.join('\n');
+}
+
+/**
+ * Una sola interpolación frente a varias sucesivas: rotar 60° de una vez
+ * contra seis rotaciones encadenadas de 10°, midiendo la nitidez.
+ *
+ * @returns {string}
+ */
+function accumulationTable() {
+  const source = buffers[0];
+  const rotateBy = (buffer, rotation) => transformBuffer(buffer, { ...IDENTITY_TRANSFORM, rotation });
+  const once = rotateBy(source, 60);
+  let chained = source;
+  for (let step = 0; step < 6; step++) {
+    chained = rotateBy(chained, 10);
+  }
+  const window = 200;
+  const reference = highFrequencyEnergy(rotateBy(source, 0), window);
+  const single = highFrequencyEnergy(once, window);
+  const sequential = highFrequencyEnergy(chained, window);
+  return [
+    '| Caso (512×512, bilineal) | Energía de alta frecuencia | % del original |',
+    '| --- | --- | --- |',
+    `| Original | ${reference.toFixed(1)} | 100 |`,
+    `| Rotación de 60° en una sola pasada | ${single.toFixed(1)} | ${((single / reference) * 100).toFixed(0)} |`,
+    `| Seis rotaciones sucesivas de 10° | ${sequential.toFixed(1)} | ${((sequential / reference) * 100).toFixed(0)} |`,
+  ].join('\n');
 }
 
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
-  `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.\n\n`;
-document.getElementById('results').textContent =
-  environment + rows.map((cells) => `| ${cells.join(' | ')} |`).join('\n');
+  `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
+document.getElementById('results').textContent = [
+  environment,
+  '## Filtros de color',
+  timingTable('Filtro', FILTERS),
+  '## Transformaciones geométricas',
+  timingTable('Transformación', TRANSFORMS),
+  '## Mapeo directo contra inverso (1920×1080)',
+  holesTable(),
+  '## Interpolación única contra sucesiva',
+  accumulationTable(),
+].join('\n\n');
