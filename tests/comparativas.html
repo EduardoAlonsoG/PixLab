@@ -20,7 +20,7 @@
   <script type="module" src="comparativas.js"></script>
 </head>
 <body>
-  <h1>Comparativas de transformaciones geométricas</h1>
+  <h1>Comparativas de transformaciones y primitivas</h1>
   <p>Figuras para el documento técnico. Cada panel muestra la misma región de 96×96 px del resultado, ampliada 4× sin suavizado.
      El fondo magenta marca los píxeles transparentes, es decir, los huecos.
      Se usa una imagen de prueba generada; puedes cargar una fotografía propia: <input type="file" id="photo" accept="image/*"></p>
@@ -44,6 +44,13 @@
   <div class="pair">
     <figure><canvas id="single" width="96" height="96"></canvas><figcaption>Rotación de 60° en una pasada</figcaption></figure>
     <figure><canvas id="chained" width="96" height="96"></canvas><figcaption>Seis rotaciones sucesivas de 10°</figcaption></figure>
+  </div>
+
+  <h2>4. Circunferencia: punto medio contra paramétrica (r = 200)</h2>
+  <p>La forma paramétrica con 360 pasos fijos deja huecos cuando el perímetro (≈ 1257 px) supera el número de pasos; el punto medio avanza un píxel por paso y siempre es cerrado.</p>
+  <div class="pair">
+    <figure><canvas id="circle-midpoint" width="96" height="96"></canvas><figcaption id="circle-midpoint-caption">Punto medio</figcaption></figure>
+    <figure><canvas id="circle-parametric" width="96" height="96"></canvas><figcaption id="circle-parametric-caption">Paramétrica, 360 pasos</figcaption></figure>
   </div>
 </body>
 </html>

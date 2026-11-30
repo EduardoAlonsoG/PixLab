@@ -1,15 +1,17 @@
 /**
- * Genera las figuras comparativas de la fase 3 con el código real del
- * proyecto. La imagen de prueba se dibuja con la API de canvas solo como
- * entrada; todas las transformaciones usan los módulos de src/transforms.
+ * Genera las figuras comparativas de las fases 3 y 3.5 con el código real
+ * del proyecto. La imagen de prueba se dibuja con la API de canvas solo
+ * como entrada; las transformaciones usan src/transforms y las
+ * circunferencias src/primitives.
  *
  * Uso: servir el proyecto por HTTP y abrir /tests/comparativas.html.
  */
 import { ImageBuffer } from '../src/core/ImageBuffer.js';
+import { midpointCircle } from '../src/primitives/circle.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
 import { Interpolation } from '../src/transforms/sampling.js';
-import { forwardMapping } from './reference.js';
+import { forwardMapping, parametricCircle } from './reference.js';
 
 /** Lado de la región que se muestra en cada panel. */
 const PANEL = 96;
@@ -82,6 +84,42 @@ function render(source) {
   }
   showCenter('chained', chained);
 }
+
+/**
+ * Dibuja una circunferencia de radio 200 con un algoritmo y muestra la
+ * región que rodea su punto a 45°, donde la paramétrica deja huecos.
+ *
+ * @param {string} id Identificador del canvas.
+ * @param {(cx: number, cy: number, r: number, plot: Function) => void} draw
+ * @returns {number} Píxeles distintos pintados.
+ */
+function showCircle(id, draw) {
+  const radius = 200;
+  const size = 2 * radius + PANEL;
+  const buffer = new ImageBuffer(size, size);
+  buffer.data.fill(255);
+  const center = size / 2;
+  const painted = new Set();
+  draw(center, center, radius, (x, y) => {
+    buffer.setPixel(x, y, 20, 40, 140);
+    painted.add(`${x},${y}`);
+  });
+  const offset = Math.round(radius * Math.SQRT1_2);
+  const region = cropBuffer(buffer, {
+    x: center + offset - PANEL / 2,
+    y: center - offset - PANEL / 2,
+    width: PANEL,
+    height: PANEL,
+  });
+  document.getElementById(id).getContext('2d').putImageData(region.toImageData(), 0, 0);
+  return painted.size;
+}
+
+const midpointPixels = showCircle('circle-midpoint', midpointCircle);
+document.getElementById('circle-midpoint-caption').textContent = `Punto medio: ${midpointPixels} píxeles, cerrada`;
+const parametricPixels = showCircle('circle-parametric', (cx, cy, r, plot) => parametricCircle(cx, cy, r, 360, plot));
+document.getElementById('circle-parametric-caption').textContent =
+  `Paramétrica, 360 pasos: ${parametricPixels} píxeles, con huecos`;
 
 document.getElementById('photo').addEventListener('change', async (event) => {
   const [file] = event.target.files;
