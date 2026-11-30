@@ -6,16 +6,19 @@
  * `source`, nunca desde el resultado anterior, lo que evita acumular error
  * de cuantización y permite modificar o quitar cualquier operación.
  *
- * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero todas las
- * operaciones geométricas y después las de píxel (color, iluminación,
- * curvas, ruido y convolución), para que las coordenadas geométricas se
- * refieran siempre al espacio de la imagen original. Dentro de cada etapa
- * se respeta el orden en que el usuario agregó las operaciones.
+ * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero el recorte,
+ * después la transformación afín y al final las operaciones de píxel
+ * (color, iluminación, curvas, ruido y convolución). Así, las coordenadas
+ * del recorte y de la transformación se refieren siempre al espacio de la
+ * imagen original. Dentro de cada etapa se respeta el orden en que el
+ * usuario agregó las operaciones.
  */
 
 /** Etapas del pipeline. */
 export const OperationStage = Object.freeze({
-  /** Recorte, rotación, reflexión, escalado y sesgado: cambian la posición de los píxeles. */
+  /** Recorte rectangular, en coordenadas de la imagen original. */
+  CROP: 'crop',
+  /** Rotación, reflexión, escalado y sesgado: cambian la posición de los píxeles. */
   GEOMETRY: 'geometry',
   /** Color, iluminación, curvas, ruido y convolución: cambian el valor de los píxeles. */
   PIXEL: 'pixel',
@@ -23,8 +26,9 @@ export const OperationStage = Object.freeze({
 
 /** Rango de cada etapa en el orden de aplicación. */
 const STAGE_RANK = Object.freeze({
-  [OperationStage.GEOMETRY]: 0,
-  [OperationStage.PIXEL]: 1,
+  [OperationStage.CROP]: 0,
+  [OperationStage.GEOMETRY]: 1,
+  [OperationStage.PIXEL]: 2,
 });
 
 /**
@@ -129,15 +133,23 @@ export class Pipeline {
    * Se parte de una copia para que la imagen original quede protegida
    * aunque una operación modificara su entrada por error.
    *
+   * Se pueden omitir etapas completas: la herramienta de recorte muestra
+   * la imagen sin recorte ni transformación, para que la selección se haga
+   * en el espacio de la imagen original.
+   *
+   * @param {object} [options]
+   * @param {string[]} [options.excludeStages=[]] Etapas que no se aplican.
    * @returns {import('./ImageBuffer.js').ImageBuffer} Buffer resultante.
    */
-  apply() {
+  apply({ excludeStages = [] } = {}) {
     if (!this.source) {
       throw new Error('El pipeline no tiene imagen de origen.');
     }
     let result = this.source.clone();
     for (const operation of this.orderedOperations()) {
-      result = operation.fn(result, operation.params);
+      if (!excludeStages.includes(operation.stage)) {
+        result = operation.fn(result, operation.params);
+      }
     }
     return result;
   }
