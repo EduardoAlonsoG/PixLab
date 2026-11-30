@@ -19,7 +19,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 | 1 | Carga por selector y arrastrar y soltar, lienzo de dos capas | Terminada |
 | 2 | Filtros de color, pipeline no destructivo, previsualización en vivo | Terminada |
 | 3 | Rotación, reflexión, escalado, sesgado y recorte con matrices homogéneas | Terminada |
-| 3.5 | Primitivas propias: Bresenham, DDA, círculo del punto medio, Cohen-Sutherland | Pendiente |
+| 3.5 | Primitivas propias: Bresenham, DDA, círculo del punto medio, Cohen-Sutherland | Terminada |
 | 4 | Convolución, detección de bordes con Sobel, previsualización reducida | Pendiente |
 | 5 | Sistema de partículas | Pendiente |
 | 6 | Iluminación de Phong por mapa de normales | Pendiente |
@@ -32,7 +32,9 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Filtros de color:** escala de grises con variante seleccionable (BT.601, BT.709 y promedio), sepia por matriz de color, negativo, brillo, contraste, umbralización, posterización y saturación mediante conversión RGB ↔ HSV.
 - **Tablas de consulta (LUT)** en los filtros por canal: unas 3.6 veces más rápidas que el cálculo directo.
 - **Transformaciones geométricas:** rotación en ángulo arbitrario alrededor del centro, reflexión, escalado y sesgado con matrices homogéneas 3×3 propias, compuestas en una sola matriz y aplicadas por mapeo inverso. Interpolación seleccionable: vecino más cercano o bilineal con alfa premultiplicado.
-- **Recorte interactivo** por arrastre del ratón, siempre en coordenadas de la imagen original.
+- **Recorte interactivo** por arrastre del ratón, con manejadores para redimensionar, siempre en coordenadas de la imagen original.
+- **Primitivas propias:** la interfaz sobre la imagen se dibuja con Bresenham, circunferencia y círculo relleno por punto medio, y recorte de segmentos de Cohen-Sutherland, escribiendo directamente sobre el `ImageData`; nunca con `lineTo`, `arc` ni `strokeRect`.
+- **Zoom** de 25 % a 1600 % con desplazamiento, basado en la transformación ventana-puerto de vista.
 - **Pipeline no destructivo** con orden fijo por etapa: recorte, transformación afín y operaciones de píxel.
 
 El fundamento matemático de cada técnica está en [docs/tecnicas.md](docs/tecnicas.md), y las pruebas y mediciones en [docs/pruebas.md](docs/pruebas.md).
@@ -74,7 +76,7 @@ Después, abrir en el navegador:
 - Aplicación: <http://localhost:8000>
 - Pruebas unitarias: <http://localhost:8000/tests/>
 - Mediciones de rendimiento: <http://localhost:8000/tests/benchmark.html>
-- Comparativas visuales de la fase 3: <http://localhost:8000/tests/comparativas.html>
+- Comparativas visuales de las fases 3 y 3.5: <http://localhost:8000/tests/comparativas.html>
 
 Como alternativa, también sirve `npx vite` si se tiene Node.js instalado.
 
@@ -85,14 +87,19 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 1. Cargar una imagen con **Abrir imagen** o arrastrándola sobre el lienzo.
 2. Ajustar brillo, contraste y saturación con los deslizadores. Umbral y posterización se activan con su casilla o al mover su deslizador.
 3. Activar la escala de grises y elegir su variante en el selector; cambiarla con el filtro activo permite comparar las tres al instante. Sepia y negativo se aplican con sus botones.
-4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela.
-5. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
+4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; los círculos de las esquinas la redimensionan, <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela.
+5. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
+6. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
 
 ## Evidencias visuales
 
-Comparativas de la fase 3, generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, y una interpolación contra seis sucesivas.
+Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, y circunferencia por punto medio contra paramétrica.
 
-![Comparativas de transformaciones geométricas](docs/img/fase3-comparativas.png)
+![Comparativas de transformaciones y primitivas](docs/img/fase3-comparativas.png)
+
+Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
+
+![Guía de recorte con zoom](docs/img/fase3-5-guia-recorte-zoom.png)
 
 *Pendiente: capturas con fotografías propias de cada técnica y comparativa de las tres variantes de escala de grises.*
 
