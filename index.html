@@ -82,6 +82,15 @@
           </div>
         </details>
 
+        <!-- Histograma del resultado: visible desde que se carga una imagen -->
+        <details class="section" id="histogram-section" open hidden>
+          <summary class="section__title">Histograma</summary>
+          <div class="section__body">
+            <canvas class="histogram" id="histogram" aria-label="Histograma RGB del resultado"></canvas>
+            <p class="hint mono histogram__stats" id="histogram-stats"></p>
+          </div>
+        </details>
+
         <!-- Controles de edición: deshabilitados hasta que se carga una imagen -->
         <fieldset class="editing" id="editing-controls" disabled>
           <legend class="visually-hidden">Edición</legend>

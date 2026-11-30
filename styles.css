@@ -286,6 +286,20 @@ body {
   pointer-events: none;
 }
 
+/* Histograma: barras dibujadas con primitivas propias y composición aditiva */
+.histogram {
+  display: block;
+  width: 100%;
+  height: 96px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-workspace);
+}
+
+.histogram__stats {
+  white-space: pre-line;
+}
+
 /* Bloque de exportación dentro de la sección Archivo */
 .export {
   display: flex;

@@ -43,6 +43,7 @@ import {
   renderOperationList,
 } from './ui/controls.js';
 import { CropTool } from './ui/cropTool.js';
+import { HistogramView, computeHistogram } from './ui/histogram.js';
 import { LightTool } from './ui/lightTool.js';
 import { OverlayLayer } from './ui/overlay.js';
 import {
@@ -141,6 +142,7 @@ const elements = {
   undoButton: document.getElementById('undo-button'),
   redoButton: document.getElementById('redo-button'),
   exportControls: document.getElementById('export-controls'),
+  histogramSection: document.getElementById('histogram-section'),
   particleStats: document.getElementById('particle-stats'),
 };
 
@@ -157,6 +159,14 @@ const pipeline = new Pipeline();
 const history = new History();
 
 const particles = new ParticleSystem();
+
+const histogramView = new HistogramView(
+  document.getElementById('histogram'),
+  document.getElementById('histogram-stats'),
+);
+
+/** Último resultado pintado, para dibujar el histograma al desplegar su sección. */
+let lastResult = null;
 
 /** Nombre del archivo cargado sin extensión, base del nombre al exportar. */
 let sourceName = 'imagen';
@@ -290,7 +300,22 @@ function render() {
       ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
       : '';
   }
+  updateHistogram(result);
   updateZoomLabel();
+}
+
+/**
+ * Recalcula el histograma del resultado mostrado (también el de la vista
+ * previa reducida, que tiene la misma distribución aproximada). Si la
+ * sección está plegada no se calcula: se hará al desplegarla.
+ *
+ * @param {ImageBuffer} result Resultado del pipeline.
+ */
+function updateHistogram(result) {
+  lastResult = result;
+  if (elements.histogramSection.open) {
+    histogramView.draw(computeHistogram(result));
+  }
 }
 
 /** Muestra en la barra de zoom la escala de presentación efectiva. */
@@ -821,6 +846,8 @@ async function handleFile(file) {
     history.reset(serializeState());
     updateHistoryButtons();
     renderFailed = false;
+    // La sección se muestra antes del primer cálculo para que su canvas tenga tamaño
+    elements.histogramSection.hidden = false;
     render();
 
     elements.emptyState.hidden = true;
@@ -850,6 +877,11 @@ bindFilePicker(elements.openButton, elements.fileInput, handleFile);
 bindDropZone(elements.dropZone, handleFile);
 elements.resetButton.addEventListener('click', resetOperations);
 elements.undoButton.addEventListener('click', undo);
+elements.histogramSection.addEventListener('toggle', () => {
+  if (elements.histogramSection.open && lastResult) {
+    histogramView.draw(computeHistogram(lastResult));
+  }
+});
 elements.redoButton.addEventListener('click', redo);
 elements.cropStart.addEventListener('click', startCrop);
 elements.cropConfirm.addEventListener('click', confirmCrop);
