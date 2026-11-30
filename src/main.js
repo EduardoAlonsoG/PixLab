@@ -6,6 +6,7 @@
  * se aplica desde la imagen original → el resultado se pinta en el canvas.
  */
 import { flattenOnto } from './core/compositing.js';
+import { History } from './core/History.js';
 import { ImageBuffer } from './core/ImageBuffer.js';
 import { OperationStage, Pipeline } from './core/Pipeline.js';
 import { Renderer } from './core/Renderer.js';
@@ -28,6 +29,9 @@ import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
 import { downsampleBox } from './transforms/sampling.js';
 import {
+  BLUR_SLIDER,
+  COLOR_SLIDERS,
+  GRAYSCALE_CONTROL,
   createColorControls,
   createConvolutionControls,
   createCurveControls,
@@ -134,6 +138,8 @@ const elements = {
   zoomOut: document.getElementById('zoom-out'),
   zoomActual: document.getElementById('zoom-actual'),
   zoomFit: document.getElementById('zoom-fit'),
+  undoButton: document.getElementById('undo-button'),
+  redoButton: document.getElementById('redo-button'),
   exportControls: document.getElementById('export-controls'),
   particleStats: document.getElementById('particle-stats'),
 };
@@ -146,6 +152,9 @@ const renderer = new Renderer({
 });
 
 const pipeline = new Pipeline();
+
+/** Historial de deshacer y rehacer: estados serializados de la lista de operaciones. */
+const history = new History();
 
 const particles = new ParticleSystem();
 
@@ -340,6 +349,36 @@ function syncOperation(key, params, { type, fn, stage }) {
     controlOperations.set(key, pipeline.addOperation({ type, params, fn, stage }));
   }
   scheduleRender();
+  recordHistory();
+}
+
+/**
+ * Estado actual de la edición serializado: la lista de operaciones con la
+ * clave del control al que pertenece cada una (null en las de aplicación
+ * directa). Es todo lo necesario para reconstruir la imagen y el panel.
+ *
+ * @returns {string} JSON.
+ */
+function serializeState() {
+  const keys = new Map([...controlOperations].map(([key, id]) => [id, key]));
+  return JSON.stringify(pipeline.snapshot().map((operation) => ({ ...operation, key: keys.get(operation.id) ?? null })));
+}
+
+/**
+ * Registra el estado en el historial, salvo durante un arrastre: los pasos
+ * intermedios no se guardan, solo el estado al soltar.
+ */
+function recordHistory() {
+  if (!interacting && pipeline.source) {
+    history.push(serializeState());
+    updateHistoryButtons();
+  }
+}
+
+/** Habilita los botones de deshacer y rehacer según el historial. */
+function updateHistoryButtons() {
+  elements.undoButton.disabled = !history.canUndo;
+  elements.redoButton.disabled = !history.canRedo;
 }
 
 /**
@@ -389,8 +428,8 @@ function resetControl(key) {
   } else if (key === NOISE_KEY) {
     noiseControls.reset();
   } else if (key !== CROP_KEY) {
-    colorControls.resetControl(key);
-    convolutionControls.resetControl(key);
+    colorControls.display(key, null);
+    convolutionControls.display(key, null);
   }
 }
 
@@ -409,6 +448,7 @@ function removeOperation(id) {
     }
   }
   scheduleRender();
+  recordHistory();
 }
 
 /**
@@ -466,6 +506,7 @@ function resetOperations() {
   noiseControls.reset();
   resetLighting();
   scheduleRender();
+  recordHistory();
 }
 
 /**
@@ -481,6 +522,7 @@ function addPixelFilter(filter) {
     stage: OperationStage.PIXEL,
   });
   scheduleRender();
+  recordHistory();
 }
 
 const colorControls = createColorControls({
@@ -616,6 +658,7 @@ const lightTool = new LightTool({ stage: elements.stage, overlay }, {
   onDragEnd: () => {
     interacting = false;
     scheduleRender();
+    recordHistory();
   },
 });
 
@@ -665,6 +708,76 @@ const transformControls = createTransformControls({
   onChange: handleTransformChange,
 });
 
+/** Función de cada tipo de operación, para reconstruir el pipeline desde un estado guardado. */
+const OPERATION_FUNCTIONS = Object.freeze({
+  ...PIXEL_OPERATIONS,
+  [CROP_KEY]: cropBuffer,
+  [TRANSFORM_KEY]: transformBuffer,
+  [LIGHTING_KEY]: shade,
+  [TONE_CURVE_KEY]: applyToneCurve,
+  [NOISE_KEY]: applyNoise,
+});
+
+/**
+ * Restaura un estado del historial: reconstruye la lista de operaciones del
+ * pipeline y muestra en cada control del panel el valor de su operación,
+ * sin disparar eventos (que generarían operaciones nuevas).
+ *
+ * @param {string} state Estado serializado por serializeState().
+ */
+function restoreState(state) {
+  if (cropTool.active) {
+    finishCrop();
+  }
+  const operations = JSON.parse(state);
+  pipeline.restore(operations, (type) => OPERATION_FUNCTIONS[type]);
+  controlOperations.clear();
+  for (const { key, id } of operations) {
+    if (key) {
+      controlOperations.set(key, id);
+    }
+  }
+  const paramsOf = (key) => operations.find((operation) => operation.key === key)?.params ?? null;
+  for (const { type } of [...COLOR_SLIDERS, GRAYSCALE_CONTROL]) {
+    colorControls.display(type, paramsOf(type));
+  }
+  convolutionControls.display(BLUR_SLIDER.type, paramsOf(BLUR_SLIDER.type));
+  transformControls.display(paramsOf(TRANSFORM_KEY));
+  curveControls.display(paramsOf(TONE_CURVE_KEY));
+  noiseControls.display(paramsOf(NOISE_KEY));
+
+  const lighting = paramsOf(LIGHTING_KEY);
+  lightingControls.display(lighting);
+  lightingModel = lighting;
+  lightPosition = lighting
+    ? { x: lighting.lightX, y: lighting.lightY }
+    : { x: DEFAULT_LIGHTING.lightX, y: DEFAULT_LIGHTING.lightY };
+  // Se reinicia el manejador para que aparezca en la posición restaurada
+  if (lightTool.active) {
+    lightTool.stop();
+  }
+  updateLightTool();
+
+  scheduleRender();
+  updateHistoryButtons();
+}
+
+/** Deshace el último cambio. */
+function undo() {
+  const state = history.undo();
+  if (state !== null) {
+    restoreState(state);
+  }
+}
+
+/** Rehace el último cambio deshecho. */
+function redo() {
+  const state = history.redo();
+  if (state !== null) {
+    restoreState(state);
+  }
+}
+
 /**
  * Flujo completo de carga: valida el archivo, lo decodifica, extrae su
  * mapa de bits a resolución original y lo fija como origen del pipeline.
@@ -705,6 +818,8 @@ async function handleFile(file) {
     curveControls.reset();
     noiseControls.reset();
     resetLighting();
+    history.reset(serializeState());
+    updateHistoryButtons();
     renderFailed = false;
     render();
 
@@ -734,6 +849,8 @@ async function handleFile(file) {
 bindFilePicker(elements.openButton, elements.fileInput, handleFile);
 bindDropZone(elements.dropZone, handleFile);
 elements.resetButton.addEventListener('click', resetOperations);
+elements.undoButton.addEventListener('click', undo);
+elements.redoButton.addEventListener('click', redo);
 elements.cropStart.addEventListener('click', startCrop);
 elements.cropConfirm.addEventListener('click', confirmCrop);
 elements.cropCancel.addEventListener('click', finishCrop);
@@ -744,28 +861,42 @@ elements.zoomFit.addEventListener('click', () => setZoom(null));
 // En modo "ajustar" la escala efectiva cambia con el tamaño de la ventana
 new ResizeObserver(updateZoomLabel).observe(elements.viewport);
 
-// Arrastre de deslizadores: 'input' llega en cada movimiento y 'change' al soltar
+// Arrastre de deslizadores: 'input' llega en cada movimiento y 'change' al soltar.
+// Se escuchan en fase de captura para marcar el arrastre ANTES de que el
+// manejador del deslizador modifique el pipeline (y registre el historial).
 elements.editingControls.addEventListener('input', (event) => {
   if (event.target.type === 'range') {
     interacting = true;
   }
-});
+}, true);
 elements.editingControls.addEventListener('change', (event) => {
   if (event.target.type === 'range' && interacting) {
     interacting = false;
     scheduleRender();
+    recordHistory();
   }
-});
+}, true);
 
-// Atajos de la herramienta de recorte: Enter aplica, Esc cancela
+// Atajos: Enter y Esc en la herramienta de recorte; Ctrl+Z deshace y Ctrl+Y o Ctrl+Mayús+Z rehacen
 document.addEventListener('keydown', (event) => {
-  if (!cropTool.active) {
+  if (cropTool.active) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      confirmCrop();
+    } else if (event.key === 'Escape') {
+      finishCrop();
+    }
     return;
   }
-  if (event.key === 'Enter') {
+  if (!(event.ctrlKey || event.metaKey) || !pipeline.source) {
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (key === 'z' && !event.shiftKey) {
     event.preventDefault();
-    confirmCrop();
-  } else if (event.key === 'Escape') {
-    finishCrop();
+    undo();
+  } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+    event.preventDefault();
+    redo();
   }
 });
