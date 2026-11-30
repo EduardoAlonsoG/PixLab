@@ -342,6 +342,164 @@ body {
 .status[data-tone="warning"] { color: var(--color-warning); }
 .status[data-tone="error"]   { color: var(--color-danger); }
 
+.hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+/* Agrupa las secciones de edición; deshabilitado sin imagen cargada */
+.editing {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.editing:disabled .section__body {
+  opacity: 0.45;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+}
+
+.section__subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.section__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* --------------------------------------------------------------------------
+   Deslizadores
+   -------------------------------------------------------------------------- */
+
+.control-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.control__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.control__label {
+  flex: 1;
+  color: var(--color-text-muted);
+}
+
+.control.is-active .control__label {
+  color: var(--color-text);
+}
+
+.control__value {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
+
+.control.is-active .control__value {
+  color: var(--color-accent);
+}
+
+.control__toggle,
+.control__range {
+  accent-color: var(--color-accent);
+  margin: 0;
+}
+
+.control__range {
+  width: 100%;
+  margin-top: var(--space-1);
+}
+
+.button-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+/* --------------------------------------------------------------------------
+   Lista de operaciones del pipeline
+   -------------------------------------------------------------------------- */
+
+.operation-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: operation;
+}
+
+.operation-list:empty::before {
+  content: "Sin operaciones: se muestra la imagen original.";
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-style: italic;
+}
+
+.operation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  background: var(--color-surface-raised);
+  counter-increment: operation;
+}
+
+.operation::before {
+  content: counter(operation);
+  min-width: 1.5em;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+}
+
+.operation__name {
+  flex: 1;
+}
+
+.operation__remove {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.operation__remove:hover {
+  background: var(--color-border);
+  color: var(--color-danger);
+}
+
+.operation__remove:focus-visible {
+  outline: 2px solid var(--color-accent);
+}
+
+.timing {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+}
+
 /* --------------------------------------------------------------------------
    Pantallas angostas: el panel pasa debajo del lienzo
    -------------------------------------------------------------------------- */
