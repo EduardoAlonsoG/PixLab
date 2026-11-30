@@ -18,12 +18,15 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import { midpointCircle } from '../src/primitives/circle.js';
+import { clipLine } from '../src/primitives/clip.js';
+import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
 import { Interpolation } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
-import { forwardMapping, highFrequencyEnergy } from './reference.js';
+import { forwardMapping, highFrequencyEnergy, parametricCircle } from './reference.js';
 
 /** Resoluciones de prueba de CLAUDE.md, sección 6. */
 const SIZES = [
@@ -166,6 +169,167 @@ function accumulationTable() {
   ].join('\n');
 }
 
+/**
+ * Generador congruencial lineal con semilla fija: segmentos reproducibles.
+ *
+ * @param {number} seed
+ * @returns {() => number} Número pseudoaleatorio en [0, 1).
+ */
+function random(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) >>> 0;
+    return state / 2 ** 32;
+  };
+}
+
+/**
+ * Bresenham contra DDA sobre los mismos segmentos aleatorios: tiempo y
+ * píxeles en que difieren.
+ *
+ * @returns {string}
+ */
+function linesTable() {
+  const next = random(2024);
+  const segments = Array.from({ length: 100_000 }, () => [0, 0, 0, 0].map(() => Math.floor(next() * 1000)));
+  const timeOf = (algorithm) => {
+    let pixels = 0;
+    const run = () => {
+      pixels = 0;
+      segments.forEach(([x0, y0, x1, y1]) => algorithm(x0, y0, x1, y1, () => { pixels++; }));
+    };
+    run();
+    const ms = median(Array.from({ length: RUNS }, () => measure(run).ms));
+    return { ms, pixels };
+  };
+  const bresenham = timeOf(bresenhamLine);
+  const dda = timeOf(ddaLine);
+
+  let differentPixels = 0;
+  let differentSegments = 0;
+  // Píxeles a más de ½ de la recta ideal, medido sobre el eje menor
+  const farOff = { bresenham: 0, dda: 0 };
+  let tiePixels = 0;
+  for (const [x0, y0, x1, y1] of segments) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const xMajor = Math.abs(dx) >= Math.abs(dy);
+    const deviation = (x, y) => {
+      if (dx === 0 && dy === 0) {
+        return 0;
+      }
+      return xMajor ? Math.abs(y - (y0 + (dy * (x - x0)) / dx)) : Math.abs(x - (x0 + (dx * (y - y0)) / dy));
+    };
+    const a = [];
+    const b = [];
+    bresenhamLine(x0, y0, x1, y1, (x, y) => a.push([x, y]));
+    ddaLine(x0, y0, x1, y1, (x, y) => b.push([x, y]));
+    let differences = 0;
+    a.forEach(([x, y], i) => {
+      const [bx, by] = b[i];
+      farOff.bresenham += deviation(x, y) > 0.5 + 1e-9 ? 1 : 0;
+      farOff.dda += deviation(bx, by) > 0.5 + 1e-9 ? 1 : 0;
+      if (x !== bx || y !== by) {
+        differences++;
+        // Empate: ambos candidatos están exactamente a ½ de la recta ideal
+        const tie = Math.abs(deviation(x, y) - 0.5) < 1e-9 && Math.abs(deviation(bx, by) - 0.5) < 1e-9;
+        tiePixels += tie ? 1 : 0;
+      }
+    });
+    differentPixels += differences;
+    differentSegments += differences > 0 ? 1 : 0;
+  }
+  return [
+    `Segmentos aleatorios en 1000×1000: ${segments.length}; píxeles por pasada: ${bresenham.pixels}`,
+    '',
+    '| Algoritmo | Tiempo (ms) | ns por píxel | Operaciones por paso |',
+    '| --- | --- | --- | --- |',
+    `| Bresenham | ${bresenham.ms.toFixed(1)} | ${((bresenham.ms * 1e6) / bresenham.pixels).toFixed(2)} | Sumas y comparaciones enteras |`,
+    `| DDA | ${dda.ms.toFixed(1)} | ${((dda.ms * 1e6) / dda.pixels).toFixed(2)} | 2 sumas en punto flotante y 2 redondeos |`,
+    '',
+    `Segmentos con al menos un píxel distinto: ${differentSegments} (${((differentSegments / segments.length) * 100).toFixed(2)} %); ` +
+      `píxeles distintos: ${differentPixels} (${((differentPixels / bresenham.pixels) * 100).toFixed(3)} %), ` +
+      `de los cuales son empates exactos a ½ píxel: ${tiePixels}`,
+    `Píxeles a más de ½ de la recta ideal: Bresenham ${farOff.bresenham}, DDA ${farOff.dda}`,
+  ].join('\n');
+}
+
+/**
+ * Guías largas con zoom: recortar con Cohen-Sutherland antes de rasterizar
+ * contra rasterizar todo y descartar píxel a píxel.
+ *
+ * @returns {string}
+ */
+function clippingTable() {
+  const view = { xMin: 0, yMin: 0, xMax: 1919, yMax: 1079 };
+  const next = random(7);
+  // Guías de una imagen de 4000 px vista al 1600 %: segmentos de hasta 64 000 px
+  const coordinate = () => Math.floor(next() * 64000) - 32000;
+  const guides = Array.from({ length: 200 }, () => [coordinate(), coordinate(), coordinate(), coordinate()]);
+  const run = (clipFirst) => {
+    let visited = 0;
+    let painted = 0;
+    const plot = (x, y) => {
+      visited++;
+      if (x >= view.xMin && x <= view.xMax && y >= view.yMin && y <= view.yMax) {
+        painted++;
+      }
+    };
+    const pass = () => {
+      visited = 0;
+      painted = 0;
+      for (const [x0, y0, x1, y1] of guides) {
+        if (clipFirst) {
+          const visible = clipLine(x0, y0, x1, y1, view);
+          if (visible) {
+            bresenhamLine(visible.x0, visible.y0, visible.x1, visible.y1, plot);
+          }
+        } else {
+          bresenhamLine(x0, y0, x1, y1, plot);
+        }
+      }
+    };
+    pass();
+    const ms = median(Array.from({ length: RUNS }, () => measure(pass).ms));
+    return { ms, visited, painted };
+  };
+  const clipped = run(true);
+  const unclipped = run(false);
+  return [
+    '| Estrategia | Tiempo (ms) | Píxeles recorridos | Píxeles visibles pintados |',
+    '| --- | --- | --- | --- |',
+    `| Recorte por píxel (sin Cohen-Sutherland) | ${unclipped.ms.toFixed(2)} | ${unclipped.visited} | ${unclipped.painted} |`,
+    `| Cohen-Sutherland y luego Bresenham | ${clipped.ms.toFixed(2)} | ${clipped.visited} | ${clipped.painted} |`,
+  ].join('\n');
+}
+
+/**
+ * Punto medio contra circunferencia paramétrica de 360 pasos: píxeles
+ * repetidos y huecos (puntos consecutivos que no son vecinos).
+ *
+ * @returns {string}
+ */
+function circlesTable() {
+  const rows = [
+    '| Radio | Punto medio: píxeles | Paramétrica (360 pasos): píxeles distintos | Paramétrica: repetidos | Paramétrica: huecos |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const radius of [10, 50, 200]) {
+    const midpoint = new Set();
+    midpointCircle(0, 0, radius, (x, y) => midpoint.add(`${x},${y}`));
+    const parametric = [];
+    parametricCircle(0, 0, radius, 360, (x, y) => parametric.push([x, y]));
+    const unique = new Set(parametric.map(([x, y]) => `${x},${y}`));
+    let gaps = 0;
+    parametric.forEach(([x, y], i) => {
+      const [nx, ny] = parametric[(i + 1) % parametric.length];
+      gaps += Math.max(Math.abs(nx - x), Math.abs(ny - y)) > 1 ? 1 : 0;
+    });
+    rows.push(`| ${radius} | ${midpoint.size} | ${unique.size} | ${parametric.length - unique.size} | ${gaps} |`);
+  }
+  return rows.join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -178,4 +342,10 @@ document.getElementById('results').textContent = [
   holesTable(),
   '## Interpolación única contra sucesiva',
   accumulationTable(),
+  '## Primitivas: Bresenham contra DDA',
+  linesTable(),
+  '## Primitivas: recorte de guías largas (zoom 1600 %, vista de 1920×1080)',
+  clippingTable(),
+  '## Primitivas: punto medio contra circunferencia paramétrica',
+  circlesTable(),
 ].join('\n\n');

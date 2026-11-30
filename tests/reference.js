@@ -58,6 +58,25 @@ export function forwardMapping(buffer, matrix) {
 }
 
 /**
+ * Circunferencia PARAMÉTRICA ingenua: evalúa (cx + r·cos t, cy + r·sin t)
+ * en `steps` ángulos equiespaciados y redondea. Con pocos pasos para el
+ * radio deja huecos; con muchos repite píxeles. Es la alternativa que el
+ * algoritmo del punto medio evita, sin trigonometría ni redondeos.
+ *
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} radius
+ * @param {number} steps Número de ángulos evaluados.
+ * @param {(x: number, y: number) => void} plot
+ */
+export function parametricCircle(cx, cy, radius, steps, plot) {
+  for (let i = 0; i < steps; i++) {
+    const t = (2 * Math.PI * i) / steps;
+    plot(Math.round(cx + radius * Math.cos(t)), Math.round(cy + radius * Math.sin(t)));
+  }
+}
+
+/**
  * Energía de alta frecuencia: promedio de la diferencia absoluta de luma
  * entre píxeles vecinos horizontales en una ventana central. Una imagen
  * más borrosa tiene bordes más suaves y, por lo tanto, menor energía.
