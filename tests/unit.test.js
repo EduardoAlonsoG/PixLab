@@ -82,6 +82,7 @@ import {
   translate,
 } from '../src/transforms/matrix.js';
 import { Interpolation, downsampleBox, sampleBilinear } from '../src/transforms/sampling.js';
+import { computeHistogram } from '../src/ui/histogram.js';
 
 const results = [];
 
@@ -1416,6 +1417,47 @@ test('Pipeline: el snapshot es una copia; editar después no lo altera', () => {
   const snapshot = pipeline.snapshot();
   pipeline.updateOperation(id, { amount: 90 });
   return snapshot[0].params.amount === 40;
+});
+
+// --- Histograma ------------------------------------------------------------------
+
+test('Histograma: cuenta por canal solo los píxeles con alfa > 0', () => {
+  const h = computeHistogram(row([[0, 0, 0, 255], [255, 255, 255, 255], [255, 0, 0, 255], [10, 20, 30, 0]]));
+  return h.count === 3 &&
+    h.red[0] === 1 && h.red[255] === 2 && h.red[10] === 0 &&
+    h.green[0] === 2 && h.green[255] === 1 && h.green[20] === 0 &&
+    h.blue[0] === 2 && h.blue[255] === 1;
+});
+
+test('Histograma: luma μ = (0 + 255 + 76.245)/3 = 110.415 y σ = √(23612.766675 − 110.415²) = 106.8705', () => {
+  const h = computeHistogram(row([[0, 0, 0, 255], [255, 255, 255, 255], [255, 0, 0, 255]]));
+  return Math.abs(h.lumaMean - 110.415) < 1e-6 && Math.abs(h.lumaDeviation - 106.8705) < 1e-3;
+});
+
+test('Histograma: saturados — negro y rojo tienen un canal en 0 (2/3); blanco y rojo uno en 255 (2/3)', () => {
+  const h = computeHistogram(row([[0, 0, 0, 255], [255, 255, 255, 255], [255, 0, 0, 255]]));
+  return Math.abs(h.shadowClipped - 2 / 3) < 1e-12 && Math.abs(h.highlightClipped - 2 / 3) < 1e-12;
+});
+
+test('Histograma: imagen uniforme gris 128 → μ = 128, σ = 0, sin saturados', () => {
+  const h = computeHistogram(row([[128, 128, 128, 255], [128, 128, 128, 255], [128, 128, 128, 255]]));
+  return Math.abs(h.lumaMean - 128) < 1e-9 && h.lumaDeviation < 1e-6 && h.shadowClipped === 0 && h.highlightClipped === 0;
+});
+
+test('Histograma: brillo +10 desplaza las barras 100 → 110 y 150 → 160; 250 se satura en 255', () => {
+  const h = computeHistogram(brightness(row([[100, 100, 100, 255], [150, 150, 150, 255], [250, 250, 250, 255]]), { amount: 10 }));
+  return h.red[110] === 1 && h.red[160] === 1 && h.red[255] === 1 && h.red[100] === 0 && Math.abs(h.highlightClipped - 1 / 3) < 1e-12;
+});
+
+test('Histograma: posterizar a 4 niveles deja a lo sumo 4 barras por canal (0, 85, 170, 255)', () => {
+  const h = computeHistogram(posterize(noise(), { levels: 4 }));
+  return [h.red, h.green, h.blue].every((bins) =>
+    bins.every((value, level) => value === 0 || [0, 85, 170, 255].includes(level)));
+});
+
+test('Histograma: imagen totalmente transparente → sin píxeles contados', () => {
+  const h = computeHistogram(row([[10, 20, 30, 0], [40, 50, 60, 0]]));
+  return h.count === 0 && h.lumaMean === 0 && h.lumaDeviation === 0;
 });
 
 // --- Memorización del pipeline -------------------------------------------------
