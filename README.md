@@ -12,18 +12,24 @@ Las ediciones son **no destructivas**: la imagen original nunca se modifica. El 
 
 ### Estado actual
 
+Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complemento [MEJORAS.md](MEJORAS.md)):
+
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | Carga por selector y arrastrar y soltar, lienzo de dos capas | Terminada |
 | 2 | Filtros de color, pipeline no destructivo, previsualización en vivo | Terminada |
-| 3 | Rotación, reflexión, escalado y recorte con matrices homogéneas | Pendiente |
-| 4 | Convolución, detección de bordes con Sobel | Pendiente |
+| 3 | Rotación, reflexión, escalado, sesgado y recorte con matrices homogéneas | Pendiente |
+| 3.5 | Primitivas propias: Bresenham, DDA, círculo del punto medio, Cohen-Sutherland | Pendiente |
+| 4 | Convolución, detección de bordes con Sobel, previsualización reducida | Pendiente |
 | 5 | Sistema de partículas | Pendiente |
-| 6 | Deshacer y rehacer, histograma, exportación PNG/JPG | Pendiente |
+| 6 | Iluminación de Phong por mapa de normales | Pendiente |
+| 7 | Curva de tono paramétrica: Hermite, Catmull-Rom y Bézier | Pendiente |
+| 8 | Ruido fractal por desplazamiento del punto medio | Pendiente |
+| 9 | Perspectiva (opcional), deshacer y rehacer, histograma, exportación PNG/JPG | Pendiente |
 
 ### Técnicas implementadas
 
-- **Filtros de color:** escala de grises (BT.601, BT.709 y promedio), sepia por matriz de color, negativo, brillo, contraste, umbralización, posterización y saturación mediante conversión RGB ↔ HSV.
+- **Filtros de color:** escala de grises con variante seleccionable (BT.601, BT.709 y promedio), sepia por matriz de color, negativo, brillo, contraste, umbralización, posterización y saturación mediante conversión RGB ↔ HSV.
 - **Tablas de consulta (LUT)** en los filtros por canal: unas 3.6 veces más rápidas que el cálculo directo.
 - **Pipeline no destructivo** con orden fijo por etapa (geométricas antes que las de color).
 
@@ -69,11 +75,13 @@ Después, abrir en el navegador:
 
 Como alternativa, también sirve `npx vite` si se tiene Node.js instalado.
 
+Si después de modificar el código el navegador sigue mostrando la versión anterior, recargar con **Ctrl+F5**: el servidor de Python no desactiva la caché y el navegador puede reutilizar módulos viejos.
+
 ## Uso
 
 1. Cargar una imagen con **Abrir imagen** o arrastrándola sobre el lienzo.
 2. Ajustar brillo, contraste y saturación con los deslizadores. Umbral y posterización se activan con su casilla o al mover su deslizador.
-3. Aplicar filtros directos (grises, sepia, negativo) con sus botones.
+3. Activar la escala de grises y elegir su variante en el selector; cambiarla con el filtro activo permite comparar las tres al instante. Sepia y negativo se aplican con sus botones.
 4. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
 
 ## Evidencias visuales
