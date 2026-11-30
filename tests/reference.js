@@ -101,6 +101,42 @@ export function toneCurveWithoutLut(buffer, points) {
 }
 
 /**
+ * Estima el exponente de Hurst de un campo de alturas con su variograma.
+ * En un movimiento browniano fraccionario, la diferencia cuadrática media
+ * entre puntos a distancia d crece como d^(2H):
+ *
+ *   γ(d) = E[(h(x + d) − h(x))²] ∝ d^(2H)   ⇒   log γ = 2H · log d + c
+ *
+ * Se calcula γ para distancias horizontales y verticales d = 1, 2, 4, …,
+ * y H se obtiene de la pendiente de la recta de mínimos cuadrados.
+ *
+ * @param {Float32Array} field Campo de lado `size`.
+ * @param {number} size
+ * @param {number[]} lags Distancias a evaluar.
+ * @returns {number} H estimado.
+ */
+export function estimateHurst(field, size, lags) {
+  const points = lags.map((d) => {
+    let sum = 0;
+    let count = 0;
+    for (let y = 0; y < size - d; y++) {
+      for (let x = 0; x < size - d; x++) {
+        const h = field[y * size + x];
+        sum += (field[y * size + x + d] - h) ** 2 + (field[(y + d) * size + x] - h) ** 2;
+        count += 2;
+      }
+    }
+    return [Math.log(d), Math.log(sum / count)];
+  });
+  const n = points.length;
+  const meanX = points.reduce((s, [x]) => s + x, 0) / n;
+  const meanY = points.reduce((s, [, y]) => s + y, 0) / n;
+  const slope = points.reduce((s, [x, y]) => s + (x - meanX) * (y - meanY), 0) /
+    points.reduce((s, [x]) => s + (x - meanX) ** 2, 0);
+  return slope / 2;
+}
+
+/**
  * Energía de alta frecuencia: promedio de la diferencia absoluta de luma
  * entre píxeles vecinos horizontales en una ventana central. Una imagen
  * más borrosa tiene bordes más suaves y, por lo tanto, menor energía.

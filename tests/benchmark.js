@@ -3,8 +3,8 @@
  * según el número de píxeles, más los experimentos que justifican el mapeo
  * inverso, la composición de matrices en una sola interpolación, la
  * elección de algoritmos de primitivas, la convolución separable, la
- * previsualización reducida, la integración de las partículas y la
- * iluminación.
+ * previsualización reducida, la integración de las partículas, la
+ * iluminación y la dimensión fractal del ruido.
  * Cada filtro se ejecuta una vez de calentamiento (para que el compilador
  * JIT optimice el ciclo) y luego RUNS veces; se reporta la mediana.
  *
@@ -24,6 +24,7 @@ import {
 import { convolve, convolveSeparable, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { CurveMethod, IDENTITY_CURVE, applyToneCurve } from '../src/curves/toneCurve.js';
+import { DEFAULT_NOISE, applyNoise, createRandom, diamondSquare, gridSizeFor } from '../src/fractal/noise.js';
 import { computeNormals } from '../src/lighting/normalMap.js';
 import { DEFAULT_LIGHTING, ShadingModel, shade } from '../src/lighting/phong.js';
 import { ParticleSystem } from '../src/particles/ParticleSystem.js';
@@ -36,7 +37,13 @@ import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../sr
 import { Interpolation, downsampleBox } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
-import { forwardMapping, highFrequencyEnergy, parametricCircle, toneCurveWithoutLut } from './reference.js';
+import {
+  estimateHurst,
+  forwardMapping,
+  highFrequencyEnergy,
+  parametricCircle,
+  toneCurveWithoutLut,
+} from './reference.js';
 
 /** Resoluciones de prueba de CLAUDE.md, sección 6. */
 const SIZES = [
@@ -531,6 +538,53 @@ function lightingTable() {
   return rows.join('\n');
 }
 
+/**
+ * Costo del ruido fractal: generar el campo por tamaño de rejilla y
+ * mezclarlo con la imagen por resolución (con el campo ya en caché).
+ *
+ * @returns {string}
+ */
+function noiseCostTable() {
+  const time = (run) => {
+    run();
+    return median(Array.from({ length: RUNS }, () => measure(run).ms));
+  };
+  const rows = ['| Rejilla | Puntos | Generar el campo (ms) |', '| --- | --- | --- |'];
+  for (const size of [513, 1025, 2049]) {
+    let seed = 1;
+    const ms = time(() => diamondSquare(size, 0.6, createRandom(seed++)));
+    rows.push(`| ${size}×${size} | ${(size * size).toLocaleString('es-MX')} | ${ms.toFixed(1)} |`);
+  }
+  rows.push('', '| Imagen | Rejilla usada | Mezclar con la imagen (ms, campo en caché) |', '| --- | --- | --- |');
+  for (const buffer of buffers) {
+    const ms = time(() => applyNoise(buffer, DEFAULT_NOISE));
+    const size = gridSizeFor(Math.max(buffer.width, buffer.height));
+    rows.push(`| ${buffer.width}×${buffer.height} | ${size}×${size} | ${ms.toFixed(1)} |`);
+  }
+  return rows.join('\n');
+}
+
+/**
+ * Validación de la relación D = 3 − H: se genera ruido con varios H y se
+ * estima su exponente con el variograma, promediando cinco semillas.
+ *
+ * @returns {string}
+ */
+function hurstTable() {
+  const size = 1025;
+  const lags = [2, 4, 8, 16, 32];
+  const rows = [
+    '| H pedido | H estimado (media de 5 semillas) | D = 3 − H pedido | D estimado |',
+    '| --- | --- | --- | --- |',
+  ];
+  for (const hurst of [0.2, 0.4, 0.6, 0.8]) {
+    const estimates = [1, 2, 3, 4, 5].map((seed) => estimateHurst(diamondSquare(size, hurst, createRandom(seed)), size, lags));
+    const mean = estimates.reduce((a, b) => a + b, 0) / estimates.length;
+    rows.push(`| ${hurst.toFixed(1)} | ${mean.toFixed(3)} | ${(3 - hurst).toFixed(2)} | ${(3 - mean).toFixed(2)} |`);
+  }
+  return rows.join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -551,6 +605,10 @@ document.getElementById('results').textContent = [
   previewTable(),
   '## Iluminación: mapa de normales y sombreado',
   lightingTable(),
+  '## Ruido fractal: costo',
+  noiseCostTable(),
+  '## Ruido fractal: exponente de Hurst estimado por variograma (rejilla 1025×1025)',
+  hurstTable(),
   '## Partículas: costo por cuadro según la cantidad (capa de 1280×720)',
   particlesTable(),
   '## Integración numérica: Euler explícito contra semi-implícito',
