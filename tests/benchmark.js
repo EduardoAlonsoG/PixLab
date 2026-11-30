@@ -1,7 +1,9 @@
 /**
  * Mediciones de tiempo de los filtros de color y de las transformaciones
  * según el número de píxeles, más los experimentos que justifican el mapeo
- * inverso y la composición de matrices en una sola interpolación.
+ * inverso, la composición de matrices en una sola interpolación, la
+ * elección de algoritmos de primitivas, la convolución separable y la
+ * previsualización reducida.
  * Cada filtro se ejecuta una vez de calentamiento (para que el compilador
  * JIT optimice el ciclo) y luego RUNS veces; se reporta la mediana.
  *
@@ -18,12 +20,14 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import { convolve, convolveSeparable, gaussianBlur, sobel } from '../src/filters/convolution.js';
+import { gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { midpointCircle } from '../src/primitives/circle.js';
 import { clipLine } from '../src/primitives/clip.js';
 import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
-import { Interpolation } from '../src/transforms/sampling.js';
+import { Interpolation, downsampleBox } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
 import { forwardMapping, highFrequencyEnergy, parametricCircle } from './reference.js';
@@ -330,6 +334,86 @@ function circlesTable() {
   return rows.join('\n');
 }
 
+/**
+ * Kernel de caja de lado impar, para medir el costo según el tamaño.
+ *
+ * @param {number} size
+ * @returns {import('../src/filters/kernels.js').Kernel}
+ */
+function boxKernel(size) {
+  return { size, weights: new Array(size * size).fill(1) };
+}
+
+const CONVOLUTIONS = [
+  ['Genérica 3×3 (caja)', (b) => convolve(b, boxKernel(3))],
+  ['Genérica 5×5 (caja)', (b) => convolve(b, boxKernel(5))],
+  ['Genérica 7×7 (caja)', (b) => convolve(b, boxKernel(7))],
+  ['Bordes de Sobel (magnitud)', (b) => sobel(b)],
+];
+
+/**
+ * Convolución genérica contra separable para el mismo kernel gaussiano,
+ * a 1920×1080: el costo de la genérica crece con lado², el de la
+ * separable con 2·lado.
+ *
+ * @returns {string}
+ */
+function separableTable() {
+  const source = buffers[1];
+  const rows = [
+    '| σ | Kernel | Genérica (ms) | Separable (ms) | Aceleración | Diferencia máxima |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const sigma of [1, 2, 3]) {
+    const kernel = gaussianKernel(sigma);
+    const weights = gaussianWeights1D(sigma);
+    const time = (run) => {
+      run();
+      return median(Array.from({ length: RUNS }, () => measure(run).ms));
+    };
+    const generic = time(() => convolve(source, kernel));
+    const separable = time(() => convolveSeparable(source, weights, weights));
+    const a = convolve(source, kernel).data;
+    const b = convolveSeparable(source, weights, weights).data;
+    let maxDifference = 0;
+    for (let i = 0; i < a.length; i++) {
+      maxDifference = Math.max(maxDifference, Math.abs(a[i] - b[i]));
+    }
+    rows.push(`| ${sigma} | ${kernel.size}×${kernel.size} | ${generic.toFixed(1)} | ${separable.toFixed(1)} | ` +
+      `${(generic / separable).toFixed(1)}× | ${maxDifference} |`);
+  }
+  return rows.join('\n');
+}
+
+/**
+ * Previsualización reducida contra cálculo completo para una cadena
+ * típica sobre 4000×3000.
+ *
+ * @returns {string}
+ */
+function previewTable() {
+  const source = buffers[2];
+  const factor = 4;
+  const chain = (buffer) => sepia(saturation(gaussianBlur(buffer, { sigma: 1 }), { amount: 40 }));
+  const time = (run) => {
+    run();
+    return median(Array.from({ length: RUNS }, () => measure(run).ms));
+  };
+  const reduce = time(() => downsampleBox(source, factor));
+  const preview = downsampleBox(source, factor);
+  const full = time(() => chain(source));
+  const reduced = time(() => chain(preview));
+  return [
+    '| Caso (gaussiano σ 1 + saturación + sepia) | Resolución | Tiempo (ms) |',
+    '| --- | --- | --- |',
+    `| Cálculo completo | 4000×3000 | ${full.toFixed(1)} |`,
+    `| Vista previa 1/${factor} | ${preview.width}×${preview.height} | ${reduced.toFixed(1)} |`,
+    `| Reducción por áreas (una vez por imagen) | 4000×3000 → ${preview.width}×${preview.height} | ${reduce.toFixed(1)} |`,
+    '',
+    `Aceleración durante el arrastre: ${(full / reduced).toFixed(1)}×`,
+  ].join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -342,6 +426,12 @@ document.getElementById('results').textContent = [
   holesTable(),
   '## Interpolación única contra sucesiva',
   accumulationTable(),
+  '## Convolución según el tamaño del kernel',
+  timingTable('Convolución', CONVOLUTIONS),
+  '## Convolución genérica contra separable (gaussiano, 1920×1080)',
+  separableTable(),
+  '## Previsualización reducida contra cálculo completo',
+  previewTable(),
   '## Primitivas: Bresenham contra DDA',
   linesTable(),
   '## Primitivas: recorte de guías largas (zoom 1600 %, vista de 1920×1080)',
