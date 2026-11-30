@@ -18,9 +18,16 @@ import {
   sepia,
   threshold,
 } from './filters/color.js';
+import { applyKernel, gaussianBlur, sobel } from './filters/convolution.js';
 import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
-import { createColorControls, createTransformControls, renderOperationList } from './ui/controls.js';
+import { downsampleBox } from './transforms/sampling.js';
+import {
+  createColorControls,
+  createConvolutionControls,
+  createTransformControls,
+  renderOperationList,
+} from './ui/controls.js';
 import { CropTool } from './ui/cropTool.js';
 import { OverlayLayer } from './ui/overlay.js';
 import {
@@ -44,11 +51,23 @@ const PIXEL_OPERATIONS = Object.freeze({
   grayscale,
   sepia,
   invert,
+  kernel: applyKernel,
+  gaussian: gaussianBlur,
+  sobel,
 });
 
 /** Claves de las operaciones únicas de la etapa geométrica. */
 const CROP_KEY = 'crop';
 const TRANSFORM_KEY = 'transform';
+
+/**
+ * Previsualización reducida (CLAUDE.md, sección 4.6): mientras se arrastra
+ * un deslizador, si el último cálculo completo excedió el presupuesto de
+ * un cuadro fluido, el pipeline se aplica sobre una copia reducida cuyo
+ * lado mayor no pasa de PREVIEW_MAX_SIDE. Al soltar se recalcula completo.
+ */
+const PREVIEW_MAX_SIDE = 1024;
+const PREVIEW_BUDGET_MS = 50;
 
 /** Etapas que se omiten mientras se selecciona el recorte: se elige sobre la imagen original. */
 const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage.GEOMETRY]);
@@ -103,6 +122,16 @@ let renderScheduled = false;
 /** Indica que el último recálculo falló, para limpiar el aviso cuando vuelva a funcionar. */
 let renderFailed = false;
 
+/** Copia reducida de la imagen original y su factor de reducción (null si no hace falta). */
+let previewSource = null;
+let previewFactor = 1;
+
+/** true mientras el usuario arrastra un deslizador. */
+let interacting = false;
+
+/** Tiempo del último cálculo a resolución completa, en ms. */
+let lastFullRenderMs = 0;
+
 /**
  * Contador de cargas. Si el usuario elige otro archivo antes de que
  * termine de decodificarse el anterior, el resultado viejo se descarta.
@@ -148,9 +177,21 @@ function showImageInfo(file, buffer) {
 }
 
 /**
+ * Indica si el próximo recálculo debe hacerse sobre la copia reducida:
+ * solo mientras se arrastra, si existe la copia y si el cálculo completo
+ * es demasiado lento para mantener la fluidez.
+ *
+ * @returns {boolean}
+ */
+function shouldPreview() {
+  return interacting && previewSource !== null && lastFullRenderMs > PREVIEW_BUDGET_MS;
+}
+
+/**
  * Recalcula el pipeline desde la imagen original, lo pinta y actualiza
  * la lista de operaciones y el tiempo de cálculo. Mientras se selecciona
- * un recorte, se omiten las etapas geométricas.
+ * un recorte, se omiten las etapas geométricas. Durante el arrastre de un
+ * deslizador puede trabajar sobre la copia reducida (shouldPreview).
  *
  * Si el pipeline falla (por ejemplo, una escala que excede el tamaño
  * máximo), el lienzo conserva el último resultado válido y se muestra el
@@ -164,9 +205,13 @@ function render() {
   renderOperationList(elements.operationList, operations, removeOperation);
 
   const excludeStages = cropTool.active ? CROP_PREVIEW_EXCLUDED : [];
+  const preview = shouldPreview();
+  const options = preview
+    ? { excludeStages, source: previewSource, scale: 1 / previewFactor }
+    : { excludeStages };
   let measured;
   try {
-    measured = measure(() => pipeline.apply({ excludeStages }));
+    measured = measure(() => pipeline.apply(options));
   } catch (error) {
     renderFailed = true;
     showStatus(error.message, 'error');
@@ -178,11 +223,18 @@ function render() {
   }
 
   const { result, ms } = measured;
-  renderer.drawImage(result);
+  if (preview) {
+    // La vista previa se muestra al tamaño que tendrá el resultado completo
+    renderer.drawImage(result, { width: result.width * previewFactor, height: result.height * previewFactor });
+    elements.pipelineTiming.textContent = `Vista previa 1/${previewFactor}: ${formatMs(ms)}`;
+  } else {
+    lastFullRenderMs = ms;
+    renderer.drawImage(result);
+    elements.pipelineTiming.textContent = operations.length > 0
+      ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
+      : '';
+  }
   updateZoomLabel();
-  elements.pipelineTiming.textContent = operations.length > 0
-    ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
-    : '';
 }
 
 /** Muestra en la barra de zoom la escala de presentación efectiva. */
@@ -244,13 +296,16 @@ function syncOperation(key, params, { type, fn, stage }) {
 }
 
 /**
- * Sincroniza un control de color (deslizador o selector) con su operación.
+ * Sincroniza un control de píxel (deslizador o selector de color o de
+ * convolución) con su operación. `toParam` convierte el valor del control
+ * a la unidad del filtro cuando difieren (por ejemplo, décimas de σ).
  *
- * @param {{type: string, param: string}} descriptor Control que cambió.
+ * @param {{type: string, param: string, toParam?: (value: number) => number}} descriptor Control que cambió.
  * @param {number|string|null} value Valor nuevo, o null si se desactivó.
  */
-function handleColorControlChange(descriptor, value) {
-  syncOperation(descriptor.type, value === null ? null : { [descriptor.param]: value }, {
+function handlePixelControlChange(descriptor, value) {
+  const paramValue = descriptor.toParam && value !== null ? descriptor.toParam(value) : value;
+  syncOperation(descriptor.type, paramValue === null ? null : { [descriptor.param]: paramValue }, {
     type: descriptor.type,
     fn: PIXEL_OPERATIONS[descriptor.type],
     stage: OperationStage.PIXEL,
@@ -282,6 +337,7 @@ function resetControl(key) {
     transformControls.reset();
   } else if (key !== CROP_KEY) {
     colorControls.resetControl(key);
+    convolutionControls.resetControl(key);
   }
 }
 
@@ -346,7 +402,23 @@ function resetOperations() {
   pipeline.clear();
   controlOperations.clear();
   colorControls.resetAll();
+  convolutionControls.resetAll();
   transformControls.reset();
+  scheduleRender();
+}
+
+/**
+ * Agrega una operación de píxel de aplicación directa (botón).
+ *
+ * @param {{type: string, params: object}} filter
+ */
+function addPixelFilter(filter) {
+  pipeline.addOperation({
+    type: filter.type,
+    params: filter.params,
+    fn: PIXEL_OPERATIONS[filter.type],
+    stage: OperationStage.PIXEL,
+  });
   scheduleRender();
 }
 
@@ -354,16 +426,15 @@ const colorControls = createColorControls({
   slidersContainer: document.getElementById('color-sliders'),
   variantsContainer: document.getElementById('color-variants'),
   filtersContainer: document.getElementById('color-filters'),
-  onControlChange: handleColorControlChange,
-  onFilter: (filter) => {
-    pipeline.addOperation({
-      type: filter.type,
-      params: filter.params,
-      fn: PIXEL_OPERATIONS[filter.type],
-      stage: OperationStage.PIXEL,
-    });
-    scheduleRender();
-  },
+  onControlChange: handlePixelControlChange,
+  onFilter: addPixelFilter,
+});
+
+const convolutionControls = createConvolutionControls({
+  slidersContainer: document.getElementById('convolution-sliders'),
+  filtersContainer: document.getElementById('convolution-filters'),
+  onControlChange: handlePixelControlChange,
+  onFilter: addPixelFilter,
 });
 
 const transformControls = createTransformControls({
@@ -399,8 +470,12 @@ async function handleFile(file) {
       finishCrop();
     }
     pipeline.setSource(sourceBuffer);
+    previewFactor = Math.ceil(Math.max(sourceBuffer.width, sourceBuffer.height) / PREVIEW_MAX_SIDE);
+    previewSource = previewFactor > 1 ? downsampleBox(sourceBuffer, previewFactor) : null;
+    lastFullRenderMs = 0;
     controlOperations.clear();
     colorControls.resetAll();
+    convolutionControls.resetAll();
     transformControls.reset();
     renderFailed = false;
     render();
@@ -439,6 +514,19 @@ elements.zoomActual.addEventListener('click', () => setZoom(1));
 elements.zoomFit.addEventListener('click', () => setZoom(null));
 // En modo "ajustar" la escala efectiva cambia con el tamaño de la ventana
 new ResizeObserver(updateZoomLabel).observe(elements.viewport);
+
+// Arrastre de deslizadores: 'input' llega en cada movimiento y 'change' al soltar
+elements.editingControls.addEventListener('input', (event) => {
+  if (event.target.type === 'range') {
+    interacting = true;
+  }
+});
+elements.editingControls.addEventListener('change', (event) => {
+  if (event.target.type === 'range' && interacting) {
+    interacting = false;
+    scheduleRender();
+  }
+});
 
 // Atajos de la herramienta de recorte: Enter aplica, Esc cancela
 document.addEventListener('keydown', (event) => {
