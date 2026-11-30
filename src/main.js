@@ -1,9 +1,24 @@
 /**
- * Punto de entrada: conecta la interfaz con el núcleo de la aplicación.
- * En esta fase cubre la carga de la imagen original y su visualización.
+ * Punto de entrada: conecta la interfaz con el pipeline y el renderizado.
+ *
+ * Flujo: un evento de la interfaz modifica la lista de operaciones del
+ * pipeline → se agenda un recálculo para el siguiente cuadro → el pipeline
+ * se aplica desde la imagen original → el resultado se pinta en el canvas.
  */
 import { ImageBuffer } from './core/ImageBuffer.js';
+import { OperationStage, Pipeline } from './core/Pipeline.js';
 import { Renderer } from './core/Renderer.js';
+import {
+  brightness,
+  contrast,
+  grayscale,
+  invert,
+  posterize,
+  saturation,
+  sepia,
+  threshold,
+} from './filters/color.js';
+import { createColorControls, renderOperationList } from './ui/controls.js';
 import {
   LARGE_IMAGE_SIDE,
   bindDropZone,
@@ -13,6 +28,19 @@ import {
   loadImageElement,
   validateImageFile,
 } from './ui/fileIO.js';
+import { formatMs, measure } from './utils/perf.js';
+
+/** Función de filtro para cada tipo de operación de píxel. */
+const PIXEL_OPERATIONS = Object.freeze({
+  brightness,
+  contrast,
+  saturation,
+  threshold,
+  posterize,
+  grayscale,
+  sepia,
+  invert,
+});
 
 const elements = {
   dropZone: document.getElementById('drop-zone'),
@@ -25,6 +53,10 @@ const elements = {
   infoDimensions: document.getElementById('info-dimensions'),
   infoSize: document.getElementById('info-size'),
   status: document.getElementById('status'),
+  editingControls: document.getElementById('editing-controls'),
+  operationList: document.getElementById('operation-list'),
+  pipelineTiming: document.getElementById('pipeline-timing'),
+  resetButton: document.getElementById('reset-button'),
 };
 
 const renderer = new Renderer({
@@ -32,6 +64,14 @@ const renderer = new Renderer({
   imageCanvas: document.getElementById('image-layer'),
   particleCanvas: document.getElementById('particle-layer'),
 });
+
+const pipeline = new Pipeline();
+
+/** Operación del pipeline asociada a cada deslizador activo: tipo → id. */
+const sliderOperations = new Map();
+
+/** Evita agendar más de un recálculo por cuadro. */
+let renderScheduled = false;
 
 /**
  * Contador de cargas. Si el usuario elige otro archivo antes de que
@@ -64,8 +104,110 @@ function showImageInfo(file, buffer) {
 }
 
 /**
+ * Recalcula el pipeline desde la imagen original, lo pinta y actualiza
+ * la lista de operaciones y el tiempo de cálculo.
+ */
+function render() {
+  if (!pipeline.source) {
+    return;
+  }
+  const { result, ms } = measure(() => pipeline.apply());
+  renderer.drawImage(result);
+
+  const operations = pipeline.orderedOperations();
+  renderOperationList(elements.operationList, operations, removeOperation);
+  elements.pipelineTiming.textContent = operations.length > 0 ? `Cálculo: ${formatMs(ms)}` : '';
+}
+
+/**
+ * Agenda un recálculo para el siguiente cuadro de animación. Varios
+ * eventos `input` de un deslizador dentro del mismo cuadro producen un
+ * solo recálculo, lo que mantiene fluida la previsualización en vivo.
+ */
+function scheduleRender() {
+  if (renderScheduled) {
+    return;
+  }
+  renderScheduled = true;
+  requestAnimationFrame(() => {
+    renderScheduled = false;
+    render();
+  });
+}
+
+/**
+ * Agrega una operación de color o convolución al pipeline.
+ *
+ * @param {string} type Clave de PIXEL_OPERATIONS.
+ * @param {object} params Parámetros del filtro.
+ * @returns {number} Identificador de la operación.
+ */
+function addPixelOperation(type, params) {
+  return pipeline.addOperation({ type, params, fn: PIXEL_OPERATIONS[type], stage: OperationStage.PIXEL });
+}
+
+/**
+ * Sincroniza un deslizador con su operación: la crea al activarse, la
+ * actualiza en su misma posición al moverse y la quita al volver al
+ * neutro o desactivarse.
+ *
+ * @param {{type: string, param: string}} descriptor Deslizador que cambió.
+ * @param {number|null} value Valor nuevo, o null si se desactivó.
+ */
+function handleSliderChange(descriptor, value) {
+  const id = sliderOperations.get(descriptor.type);
+  if (value === null) {
+    if (id !== undefined) {
+      pipeline.removeOperation(id);
+      sliderOperations.delete(descriptor.type);
+    }
+  } else if (id !== undefined) {
+    pipeline.updateOperation(id, { [descriptor.param]: value });
+  } else {
+    sliderOperations.set(descriptor.type, addPixelOperation(descriptor.type, { [descriptor.param]: value }));
+  }
+  scheduleRender();
+}
+
+/**
+ * Quita una operación desde la lista. Si pertenecía a un deslizador,
+ * el deslizador vuelve a su valor inicial.
+ *
+ * @param {number} id Identificador de la operación.
+ */
+function removeOperation(id) {
+  pipeline.removeOperation(id);
+  for (const [type, operationId] of sliderOperations) {
+    if (operationId === id) {
+      sliderOperations.delete(type);
+      colorControls.resetSlider(type);
+    }
+  }
+  scheduleRender();
+}
+
+/** Quita todas las operaciones y devuelve los controles a su estado inicial. */
+function resetOperations() {
+  pipeline.clear();
+  sliderOperations.clear();
+  colorControls.resetAll();
+  scheduleRender();
+}
+
+const colorControls = createColorControls({
+  slidersContainer: document.getElementById('color-sliders'),
+  filtersContainer: document.getElementById('color-filters'),
+  onSliderChange: handleSliderChange,
+  onFilter: (filter) => {
+    addPixelOperation(filter.type, filter.params);
+    scheduleRender();
+  },
+});
+
+/**
  * Flujo completo de carga: valida el archivo, lo decodifica, extrae su
- * mapa de bits a resolución original y lo pinta en la capa de imagen.
+ * mapa de bits a resolución original y lo fija como origen del pipeline.
+ * Cargar una imagen nueva descarta las operaciones de la anterior.
  *
  * @param {File} file Archivo elegido o soltado por el usuario.
  */
@@ -86,10 +228,14 @@ async function handleFile(file) {
     }
 
     const sourceBuffer = ImageBuffer.fromImageElement(image);
-    renderer.drawImage(sourceBuffer);
+    pipeline.setSource(sourceBuffer);
+    sliderOperations.clear();
+    colorControls.resetAll();
+    render();
 
     elements.emptyState.hidden = true;
     elements.stage.hidden = false;
+    elements.editingControls.disabled = false;
     showImageInfo(file, sourceBuffer);
 
     if (isLargeImage(sourceBuffer.width, sourceBuffer.height)) {
@@ -109,3 +255,4 @@ async function handleFile(file) {
 
 bindFilePicker(elements.openButton, elements.fileInput, handleFile);
 bindDropZone(elements.dropZone, handleFile);
+elements.resetButton.addEventListener('click', resetOperations);
