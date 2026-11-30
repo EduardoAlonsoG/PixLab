@@ -20,6 +20,9 @@ import {
   sepia,
   threshold,
 } from '../src/filters/color.js';
+import { midpointCircle, midpointDisc } from '../src/primitives/circle.js';
+import { OutCode, clipLine, outCode } from '../src/primitives/clip.js';
+import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
 import { clampCropRect, cropBuffer } from '../src/transforms/crop.js';
 import {
   IDENTITY_TRANSFORM,
@@ -536,6 +539,182 @@ test('Pipeline: excludeStages omite el recorte y la transformación', () => {
   pipeline.addOperation({ type: 'invert', params: {}, fn: invert, stage: OperationStage.PIXEL });
   const result = pipeline.apply({ excludeStages: [OperationStage.CROP, OperationStage.GEOMETRY] });
   return result.width === 3 && result.height === 2 && result.getPixel(0, 0).b === 255 - 99;
+});
+
+// --- Primitivas: líneas ------------------------------------------------------
+
+/**
+ * Rasteriza un segmento y devuelve la lista de píxeles en orden.
+ *
+ * @param {Function} algorithm bresenhamLine o ddaLine.
+ * @param {number[]} segment [x0, y0, x1, y1].
+ * @returns {Array<[number, number]>}
+ */
+function rasterize(algorithm, [x0, y0, x1, y1]) {
+  const points = [];
+  algorithm(x0, y0, x1, y1, (x, y) => points.push([x, y]));
+  return points;
+}
+
+/** Un segmento por octante, más horizontal, vertical, diagonal y punto. */
+const SEGMENTS = [
+  [0, 0, 9, 4], [0, 0, 4, 9], [0, 0, -4, 9], [0, 0, -9, 4],
+  [0, 0, -9, -4], [0, 0, -4, -9], [0, 0, 4, -9], [0, 0, 9, -4],
+  [2, 3, 12, 3], [5, 1, 5, -6], [0, 0, 6, 6], [7, 7, 7, 7],
+];
+
+/**
+ * Propiedades que debe cumplir un rasterizado correcto del segmento:
+ * max(dx, dy) + 1 píxeles, extremos exactos, vecinos consecutivos a lo
+ * sumo a un paso en cada eje (conectividad 8) y ningún píxel a más de ½
+ * de la recta ideal medido sobre el eje menor.
+ *
+ * @param {Array<[number, number]>} points
+ * @param {number[]} segment
+ * @returns {boolean}
+ */
+function isGoodLine(points, [x0, y0, x1, y1]) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const major = Math.max(Math.abs(dx), Math.abs(dy));
+  if (points.length !== major + 1) {
+    return false;
+  }
+  const [first, last] = [points[0], points[points.length - 1]];
+  if (first[0] !== x0 || first[1] !== y0 || last[0] !== x1 || last[1] !== y1) {
+    return false;
+  }
+  return points.every(([x, y], i) => {
+    if (i > 0) {
+      const [px, py] = points[i - 1];
+      if (Math.abs(x - px) > 1 || Math.abs(y - py) > 1) {
+        return false;
+      }
+    }
+    if (major === 0) {
+      return true;
+    }
+    // Desviación sobre el eje menor respecto a la recta ideal
+    return Math.abs(dx) >= Math.abs(dy)
+      ? Math.abs(y - (y0 + (dy * (x - x0)) / dx)) <= 0.5 + 1e-9
+      : Math.abs(x - (x0 + (dx * (y - y0)) / dy)) <= 0.5 + 1e-9;
+  });
+}
+
+test('Bresenham: en los 8 octantes pinta max(dx, dy) + 1 píxeles conectados, a ≤ ½ de la recta', () =>
+  SEGMENTS.every((segment) => isGoodLine(rasterize(bresenhamLine, segment), segment)));
+
+test('DDA: cumple las mismas propiedades en los 8 octantes', () =>
+  SEGMENTS.every((segment) => isGoodLine(rasterize(ddaLine, segment), segment)));
+
+test('Bresenham: la diagonal (0,0)–(4,4) es exactamente (i, i)', () =>
+  rasterize(bresenhamLine, [0, 0, 4, 4]).every(([x, y], i) => x === i && y === i));
+
+test('Bresenham: el índice de paso va de 0 a max(dx, dy)', () => {
+  const steps = [];
+  bresenhamLine(0, 0, 9, 4, (x, y, step) => steps.push(step));
+  return steps.join() === '0,1,2,3,4,5,6,7,8,9';
+});
+
+// --- Primitivas: círculos ----------------------------------------------------
+
+test('Punto medio: radio 0 pinta solo el centro', () => {
+  const points = new Set();
+  midpointCircle(3, 4, 0, (x, y) => points.add(`${x},${y}`));
+  return points.size === 1 && points.has('3,4');
+});
+
+test('Punto medio: cada punto cumple |x² + y² − r²| ≤ r y el conjunto tiene simetría de 8 octantes', () =>
+  [1, 5, 12, 40].every((r) => {
+    const points = new Set();
+    midpointCircle(0, 0, r, (x, y) => points.add(`${x},${y}`));
+    return [...points].every((key) => {
+      const [x, y] = key.split(',').map(Number);
+      return Math.abs(x * x + y * y - r * r) <= r &&
+        [[-x, y], [x, -y], [y, x], [-y, -x]].every(([sx, sy]) => points.has(`${sx},${sy}`));
+    });
+  }));
+
+test('Punto medio: la circunferencia es cerrada (cada punto tiene 2 vecinos a un paso)', () => {
+  const r = 20;
+  const points = new Set();
+  midpointCircle(0, 0, r, (x, y) => points.add(`${x},${y}`));
+  return [...points].every((key) => {
+    const [x, y] = key.split(',').map(Number);
+    let neighbors = 0;
+    for (let ny = -1; ny <= 1; ny++) {
+      for (let nx = -1; nx <= 1; nx++) {
+        if ((nx || ny) && points.has(`${x + nx},${y + ny}`)) {
+          neighbors++;
+        }
+      }
+    }
+    return neighbors >= 2;
+  });
+});
+
+test('Círculo relleno: cubre todo x² + y² < r² − r y nada más allá de r² + r', () => {
+  const r = 15;
+  const covered = new Set();
+  midpointDisc(0, 0, r, (xStart, xEnd, y) => {
+    for (let x = xStart; x <= xEnd; x++) {
+      covered.add(`${x},${y}`);
+    }
+  });
+  for (let y = -r - 1; y <= r + 1; y++) {
+    for (let x = -r - 1; x <= r + 1; x++) {
+      const d = x * x + y * y;
+      const inside = covered.has(`${x},${y}`);
+      if ((d < r * r - r && !inside) || (d > r * r + r && inside)) {
+        return false;
+      }
+    }
+  }
+  return true;
+});
+
+// --- Primitivas: recorte de Cohen-Sutherland ---------------------------------
+
+const WINDOW = { xMin: 0, yMin: 0, xMax: 10, yMax: 10 };
+
+test('Cohen-Sutherland: códigos de las 9 regiones', () =>
+  outCode(5, 5, WINDOW) === OutCode.INSIDE &&
+  outCode(-1, 5, WINDOW) === OutCode.LEFT &&
+  outCode(11, 5, WINDOW) === OutCode.RIGHT &&
+  outCode(5, -1, WINDOW) === OutCode.TOP &&
+  outCode(5, 11, WINDOW) === OutCode.BOTTOM &&
+  outCode(-1, -1, WINDOW) === (OutCode.LEFT | OutCode.TOP) &&
+  outCode(11, -1, WINDOW) === (OutCode.RIGHT | OutCode.TOP) &&
+  outCode(-1, 11, WINDOW) === (OutCode.LEFT | OutCode.BOTTOM) &&
+  outCode(11, 11, WINDOW) === (OutCode.RIGHT | OutCode.BOTTOM));
+
+test('Cohen-Sutherland: aceptación trivial devuelve el segmento intacto', () => {
+  const clipped = clipLine(1, 2, 8, 9, WINDOW);
+  return clipped.x0 === 1 && clipped.y0 === 2 && clipped.x1 === 8 && clipped.y1 === 9;
+});
+
+test('Cohen-Sutherland: rechazo trivial (ambos extremos a la izquierda)', () =>
+  clipLine(-5, 1, -1, 9, WINDOW) === null);
+
+test('Cohen-Sutherland: recta horizontal que atraviesa (−10, 5)–(20, 5) → (0, 5)–(10, 5)', () => {
+  const clipped = clipLine(-10, 5, 20, 5, WINDOW);
+  return clipped.x0 === 0 && clipped.y0 === 5 && clipped.x1 === 10 && clipped.y1 === 5;
+});
+
+test('Cohen-Sutherland: diagonal (−5, −5)–(15, 15) → (0, 0)–(10, 10)', () => {
+  const clipped = clipLine(-5, -5, 15, 15, WINDOW);
+  return clipped.x0 === 0 && clipped.y0 === 0 && clipped.x1 === 10 && clipped.y1 === 10;
+});
+
+test('Cohen-Sutherland: rechazo no trivial (códigos sin bit común, segmento fuera)', () =>
+  // (−5, 3) está a la izquierda y (3, −5) arriba: no se rechaza de inmediato,
+  // pero tras cortar contra los lados queda claro que pasa por fuera de la esquina
+  clipLine(-5, 3, 3, -5, WINDOW) === null);
+
+test('Cohen-Sutherland: un segmento de 2·10⁶ px se reduce al tramo visible', () => {
+  const clipped = clipLine(-1e6, 4, 1e6, 6, WINDOW);
+  return clipped !== null && clipped.x0 === 0 && clipped.x1 === 10 &&
+    Math.abs(clipped.y0 - 5) < 1e-3 && Math.abs(clipped.y1 - 5) < 1e-3;
 });
 
 // --- Reporte -----------------------------------------------------------------
