@@ -24,7 +24,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 | 5 | Sistema de partículas y exportación PNG/JPG | Terminada |
 | 6 | Iluminación de Phong por mapa de normales | Terminada |
 | 7 | Curva de tono paramétrica: Hermite, Catmull-Rom y Bézier | Terminada |
-| 8 | Ruido fractal por desplazamiento del punto medio | Pendiente |
+| 8 | Ruido fractal por desplazamiento del punto medio | Terminada |
 | 9 | Perspectiva (opcional), deshacer y rehacer, histograma | Pendiente |
 
 ### Técnicas implementadas
@@ -38,6 +38,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Convolución:** motor genérico para kernels de cualquier lado impar (caja, gaussianos, enfoque, relieve, laplaciano), desenfoque gaussiano de σ variable por convolución separable, y detección de bordes de Sobel con visualización de la dirección del gradiente como matiz.
 - **Curva de tono:** curva maestra y por canal editables con puntos de control, construidas con Catmull-Rom (Hermite que interpola) o Bézier por de Casteljau (que aproxima), y aplicadas por tablas de consulta compuestas.
 - **Iluminación:** la luma se interpreta como relieve; sus normales se derivan con Sobel y se iluminan con el modelo de Phong o de Blinn-Phong y una luz puntual que se arrastra sobre la imagen. Incluye la vista del mapa de normales.
+- **Ruido fractal:** algoritmo diamante-cuadrado con exponente de Hurst ajustable (dimensión fractal D = 3 − H), semilla reproducible y mezcla por superposición, multiplicación o pantalla; validado estimando H por variograma.
 - **Sistema de partículas:** nieve, destellos y bokeh animados sobre la imagen, con integración de Euler semi-implícita, rasterización propia y composición over de Porter-Duff o aditiva, implementadas a mano.
 - **Exportación** a PNG o JPG (con calidad ajustable) a resolución completa, con las partículas en su estado actual.
 - **Previsualización reducida:** mientras se arrastra un deslizador sobre una imagen grande, el pipeline se aplica a una copia reducida por promedio de áreas (unas 16 veces más rápido) y al soltar se recalcula a resolución completa.
@@ -97,16 +98,21 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 5. En **Convolución**, activar el desenfoque gaussiano y ajustar σ, o aplicar un kernel o la detección de bordes con sus botones.
 6. En **Curva de tono**, elegir la curva (Maestra, R, G o B) y hacer clic en la gráfica para agregar puntos; arrastrarlos los mueve y doble clic los quita.
 7. En **Iluminación**, activar la casilla y arrastrar sobre la imagen para mover la luz; los deslizadores ajustan el relieve, la altura de la luz y los coeficientes ka, kd, ks y n.
-8. En **Partículas**, elegir un efecto y ajustar su densidad; la línea inferior muestra las partículas vivas y los cuadros por segundo.
-9. En **Archivo → Exportar**, elegir PNG o JPG y pulsar **Descargar**; la casilla decide si se incluyen las partículas.
-10. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
-11. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
+8. En **Ruido fractal**, activar la casilla y ajustar la rugosidad H (grano con H bajo, nubes con H alto), la intensidad y el modo de mezcla; **Nueva semilla** genera otro ruido.
+9. En **Partículas**, elegir un efecto y ajustar su densidad; la línea inferior muestra las partículas vivas y los cuadros por segundo.
+10. En **Archivo → Exportar**, elegir PNG o JPG y pulsar **Descargar**; la casilla decide si se incluyen las partículas.
+11. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
+12. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
 
 ## Evidencias visuales
 
-Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, el modelo de iluminación de Phong término a término, y curvas que interpolan contra curvas que aproximan.
+Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, el modelo de iluminación de Phong término a término, curvas que interpolan contra curvas que aproximan, y ruido fractal con tres exponentes de Hurst.
 
 ![Comparativas de transformaciones y primitivas](docs/img/comparativas.png)
+
+Textura de nubes por ruido fractal compuesta sobre un degradado:
+
+![Ruido fractal](docs/img/fase8-ruido-fractal.png)
 
 Editor de la curva de tono con una curva en S de contraste:
 
