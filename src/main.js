@@ -18,7 +18,10 @@ import {
   sepia,
   threshold,
 } from './filters/color.js';
-import { createColorControls, renderOperationList } from './ui/controls.js';
+import { cropBuffer } from './transforms/crop.js';
+import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
+import { createColorControls, createTransformControls, renderOperationList } from './ui/controls.js';
+import { CropTool } from './ui/cropTool.js';
 import {
   LARGE_IMAGE_SIDE,
   bindDropZone,
@@ -42,6 +45,13 @@ const PIXEL_OPERATIONS = Object.freeze({
   invert,
 });
 
+/** Claves de las operaciones únicas de la etapa geométrica. */
+const CROP_KEY = 'crop';
+const TRANSFORM_KEY = 'transform';
+
+/** Etapas que se omiten mientras se selecciona el recorte: se elige sobre la imagen original. */
+const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage.GEOMETRY]);
+
 const elements = {
   dropZone: document.getElementById('drop-zone'),
   stage: document.getElementById('stage'),
@@ -57,6 +67,10 @@ const elements = {
   operationList: document.getElementById('operation-list'),
   pipelineTiming: document.getElementById('pipeline-timing'),
   resetButton: document.getElementById('reset-button'),
+  cropStart: document.getElementById('crop-start'),
+  cropActions: document.getElementById('crop-actions'),
+  cropConfirm: document.getElementById('crop-confirm'),
+  cropCancel: document.getElementById('crop-cancel'),
 };
 
 const renderer = new Renderer({
@@ -67,17 +81,35 @@ const renderer = new Renderer({
 
 const pipeline = new Pipeline();
 
-/** Operación del pipeline asociada a cada control con estado activo: tipo → id. */
+/**
+ * Operación del pipeline asociada a cada control con estado activo
+ * (deslizadores, selector, transformación y recorte): clave → id.
+ */
 const controlOperations = new Map();
 
 /** Evita agendar más de un recálculo por cuadro. */
 let renderScheduled = false;
+
+/** Indica que el último recálculo falló, para limpiar el aviso cuando vuelva a funcionar. */
+let renderFailed = false;
 
 /**
  * Contador de cargas. Si el usuario elige otro archivo antes de que
  * termine de decodificarse el anterior, el resultado viejo se descarta.
  */
 let loadSequence = 0;
+
+const cropTool = new CropTool(
+  {
+    stage: elements.stage,
+    overlay: document.getElementById('crop-overlay'),
+    selection: document.getElementById('crop-selection'),
+    label: document.getElementById('crop-size'),
+  },
+  (rect) => {
+    elements.cropConfirm.disabled = !rect;
+  },
+);
 
 /**
  * Muestra un mensaje en la línea de estado del panel.
@@ -105,18 +137,39 @@ function showImageInfo(file, buffer) {
 
 /**
  * Recalcula el pipeline desde la imagen original, lo pinta y actualiza
- * la lista de operaciones y el tiempo de cálculo.
+ * la lista de operaciones y el tiempo de cálculo. Mientras se selecciona
+ * un recorte, se omiten las etapas geométricas.
+ *
+ * Si el pipeline falla (por ejemplo, una escala que excede el tamaño
+ * máximo), el lienzo conserva el último resultado válido y se muestra el
+ * motivo; la lista sigue disponible para corregir o quitar la operación.
  */
 function render() {
   if (!pipeline.source) {
     return;
   }
-  const { result, ms } = measure(() => pipeline.apply());
-  renderer.drawImage(result);
-
   const operations = pipeline.orderedOperations();
   renderOperationList(elements.operationList, operations, removeOperation);
-  elements.pipelineTiming.textContent = operations.length > 0 ? `Cálculo: ${formatMs(ms)}` : '';
+
+  const excludeStages = cropTool.active ? CROP_PREVIEW_EXCLUDED : [];
+  let measured;
+  try {
+    measured = measure(() => pipeline.apply({ excludeStages }));
+  } catch (error) {
+    renderFailed = true;
+    showStatus(error.message, 'error');
+    return;
+  }
+  if (renderFailed) {
+    renderFailed = false;
+    showStatus('');
+  }
+
+  const { result, ms } = measured;
+  renderer.drawImage(result);
+  elements.pipelineTiming.textContent = operations.length > 0
+    ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
+    : '';
 }
 
 /**
@@ -136,37 +189,71 @@ function scheduleRender() {
 }
 
 /**
- * Agrega una operación de color o convolución al pipeline.
+ * Sincroniza la operación asociada a un control: la crea si no existe, la
+ * actualiza en su misma posición si ya existe, o la quita si `params` es null.
  *
- * @param {string} type Clave de PIXEL_OPERATIONS.
- * @param {object} params Parámetros del filtro.
- * @returns {number} Identificador de la operación.
+ * @param {string} key Clave del control en controlOperations.
+ * @param {object|null} params Parámetros nuevos, o null para quitar la operación.
+ * @param {object} definition
+ * @param {string} definition.type Tipo de la operación.
+ * @param {Function} definition.fn Función pura de la operación.
+ * @param {string} definition.stage Etapa, uno de OperationStage.
  */
-function addPixelOperation(type, params) {
-  return pipeline.addOperation({ type, params, fn: PIXEL_OPERATIONS[type], stage: OperationStage.PIXEL });
+function syncOperation(key, params, { type, fn, stage }) {
+  const id = controlOperations.get(key);
+  if (params === null) {
+    if (id !== undefined) {
+      pipeline.removeOperation(id);
+      controlOperations.delete(key);
+    }
+  } else if (id !== undefined) {
+    pipeline.updateOperation(id, params);
+  } else {
+    controlOperations.set(key, pipeline.addOperation({ type, params, fn, stage }));
+  }
+  scheduleRender();
 }
 
 /**
- * Sincroniza un control con estado (deslizador o selector) con su
- * operación: la crea al activarse, la actualiza en su misma posición al
- * cambiar de valor y la quita al volver al neutro o desactivarse.
+ * Sincroniza un control de color (deslizador o selector) con su operación.
  *
  * @param {{type: string, param: string}} descriptor Control que cambió.
  * @param {number|string|null} value Valor nuevo, o null si se desactivó.
  */
-function handleControlChange(descriptor, value) {
-  const id = controlOperations.get(descriptor.type);
-  if (value === null) {
-    if (id !== undefined) {
-      pipeline.removeOperation(id);
-      controlOperations.delete(descriptor.type);
-    }
-  } else if (id !== undefined) {
-    pipeline.updateOperation(id, { [descriptor.param]: value });
-  } else {
-    controlOperations.set(descriptor.type, addPixelOperation(descriptor.type, { [descriptor.param]: value }));
+function handleColorControlChange(descriptor, value) {
+  syncOperation(descriptor.type, value === null ? null : { [descriptor.param]: value }, {
+    type: descriptor.type,
+    fn: PIXEL_OPERATIONS[descriptor.type],
+    stage: OperationStage.PIXEL,
+  });
+}
+
+/**
+ * Sincroniza la transformación afín: una sola operación para rotación,
+ * reflexión, escala y sesgado, que desaparece cuando todo vuelve a la identidad.
+ *
+ * @param {object} params Parámetros de transformBuffer.
+ */
+function handleTransformChange(params) {
+  syncOperation(TRANSFORM_KEY, isIdentityTransform(params) ? null : params, {
+    type: TRANSFORM_KEY,
+    fn: transformBuffer,
+    stage: OperationStage.GEOMETRY,
+  });
+}
+
+/**
+ * Devuelve un control a su estado inicial cuando se quita su operación
+ * desde la lista.
+ *
+ * @param {string} key Clave del control.
+ */
+function resetControl(key) {
+  if (key === TRANSFORM_KEY) {
+    transformControls.reset();
+  } else if (key !== CROP_KEY) {
+    colorControls.resetControl(key);
   }
-  scheduleRender();
 }
 
 /**
@@ -177,20 +264,60 @@ function handleControlChange(descriptor, value) {
  */
 function removeOperation(id) {
   pipeline.removeOperation(id);
-  for (const [type, operationId] of controlOperations) {
+  for (const [key, operationId] of controlOperations) {
     if (operationId === id) {
-      controlOperations.delete(type);
-      colorControls.resetControl(type);
+      controlOperations.delete(key);
+      resetControl(key);
     }
   }
   scheduleRender();
 }
 
+/**
+ * Entra al modo de recorte: la imagen se muestra sin transformaciones
+ * geométricas y, si ya había un recorte, se muestra como selección inicial.
+ */
+function startCrop() {
+  const cropId = controlOperations.get(CROP_KEY);
+  const current = pipeline.orderedOperations().find((operation) => operation.id === cropId);
+  cropTool.start(pipeline.source.width, pipeline.source.height, current?.params ?? null);
+  elements.cropStart.hidden = true;
+  elements.cropActions.hidden = false;
+  scheduleRender();
+}
+
+/** Sale del modo de recorte sin cambiar el pipeline. */
+function finishCrop() {
+  cropTool.stop();
+  elements.cropStart.hidden = false;
+  elements.cropActions.hidden = true;
+  scheduleRender();
+}
+
+/**
+ * Aplica la selección como operación de recorte. Seleccionar la imagen
+ * completa equivale a no recortar, así que quita la operación.
+ */
+function confirmCrop() {
+  const rect = cropTool.selection;
+  if (!rect) {
+    return;
+  }
+  const { width, height } = pipeline.source;
+  const isFullImage = rect.x === 0 && rect.y === 0 && rect.width === width && rect.height === height;
+  syncOperation(CROP_KEY, isFullImage ? null : rect, { type: CROP_KEY, fn: cropBuffer, stage: OperationStage.CROP });
+  finishCrop();
+}
+
 /** Quita todas las operaciones y devuelve los controles a su estado inicial. */
 function resetOperations() {
+  if (cropTool.active) {
+    finishCrop();
+  }
   pipeline.clear();
   controlOperations.clear();
   colorControls.resetAll();
+  transformControls.reset();
   scheduleRender();
 }
 
@@ -198,11 +325,21 @@ const colorControls = createColorControls({
   slidersContainer: document.getElementById('color-sliders'),
   variantsContainer: document.getElementById('color-variants'),
   filtersContainer: document.getElementById('color-filters'),
-  onControlChange: handleControlChange,
+  onControlChange: handleColorControlChange,
   onFilter: (filter) => {
-    addPixelOperation(filter.type, filter.params);
+    pipeline.addOperation({
+      type: filter.type,
+      params: filter.params,
+      fn: PIXEL_OPERATIONS[filter.type],
+      stage: OperationStage.PIXEL,
+    });
     scheduleRender();
   },
+});
+
+const transformControls = createTransformControls({
+  container: document.getElementById('transform-controls'),
+  onChange: handleTransformChange,
 });
 
 /**
@@ -229,9 +366,14 @@ async function handleFile(file) {
     }
 
     const sourceBuffer = ImageBuffer.fromImageElement(image);
+    if (cropTool.active) {
+      finishCrop();
+    }
     pipeline.setSource(sourceBuffer);
     controlOperations.clear();
     colorControls.resetAll();
+    transformControls.reset();
+    renderFailed = false;
     render();
 
     elements.emptyState.hidden = true;
@@ -257,3 +399,19 @@ async function handleFile(file) {
 bindFilePicker(elements.openButton, elements.fileInput, handleFile);
 bindDropZone(elements.dropZone, handleFile);
 elements.resetButton.addEventListener('click', resetOperations);
+elements.cropStart.addEventListener('click', startCrop);
+elements.cropConfirm.addEventListener('click', confirmCrop);
+elements.cropCancel.addEventListener('click', finishCrop);
+
+// Atajos de la herramienta de recorte: Enter aplica, Esc cancela
+document.addEventListener('keydown', (event) => {
+  if (!cropTool.active) {
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    confirmCrop();
+  } else if (event.key === 'Escape') {
+    finishCrop();
+  }
+});
