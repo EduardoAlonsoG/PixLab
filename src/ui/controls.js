@@ -4,6 +4,8 @@
  * eventos de la interfaz en llamadas a callbacks; no conoce el pipeline.
  */
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
+import { SobelMode } from '../filters/convolution.js';
+import { KERNELS, gaussianRadius } from '../filters/kernels.js';
 import { Interpolation } from '../transforms/sampling.js';
 import { CHANNEL_MAX, CHANNEL_MIN } from '../utils/clamp.js';
 
@@ -186,10 +188,50 @@ function describeTransform(params) {
   return `Transformación: ${parts.join(', ')} (${INTERPOLATION_NAMES[params.interpolation].toLowerCase()})`;
 }
 
+/** El deslizador de σ trabaja en décimas de píxel. */
+const SIGMA_TENTHS = 10;
+
+/** σ de 0.5 a 3.0 px (kernels de 5×5 a 19×19); 1.0 por omisión. */
+const SIGMA_RANGE_TENTHS = Object.freeze({ min: 5, max: 30, initial: 10 });
+
+/**
+ * Desenfoque gaussiano de σ variable. No tiene valor identidad, así que se
+ * activa con casilla. El lado del kernel se deriva de σ (2·⌈3σ⌉ + 1).
+ */
+export const BLUR_SLIDER = Object.freeze({
+  type: 'gaussian',
+  label: 'Desenfoque gaussiano',
+  param: 'sigma',
+  min: SIGMA_RANGE_TENTHS.min,
+  max: SIGMA_RANGE_TENTHS.max,
+  initial: SIGMA_RANGE_TENTHS.initial,
+  toggle: true,
+  toParam: (value) => value / SIGMA_TENTHS,
+  format: (value) => {
+    const side = 2 * gaussianRadius(value / SIGMA_TENTHS) + 1;
+    return `σ ${(value / SIGMA_TENTHS).toFixed(1)} · ${side}×${side}`;
+  },
+});
+
+/** Filtros de convolución de aplicación directa. */
+export const CONVOLUTION_FILTERS = Object.freeze([
+  { type: 'kernel', params: { kernel: 'box3' }, label: 'Caja 3×3' },
+  { type: 'kernel', params: { kernel: 'gaussian3' }, label: 'Gaussiano 3×3' },
+  { type: 'kernel', params: { kernel: 'gaussian5' }, label: 'Gaussiano 5×5' },
+  { type: 'kernel', params: { kernel: 'sharpen' }, label: 'Enfoque' },
+  { type: 'kernel', params: { kernel: 'emboss' }, label: 'Relieve' },
+  { type: 'kernel', params: { kernel: 'laplacian' }, label: 'Laplaciano' },
+  { type: 'sobel', params: { mode: SobelMode.MAGNITUDE }, label: 'Bordes (Sobel)' },
+  { type: 'sobel', params: { mode: SobelMode.DIRECTION }, label: 'Dirección del gradiente' },
+]);
+
 /** Texto que describe cada tipo de operación en la lista. */
 const OPERATION_LABELS = Object.freeze({
   crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
   transform: describeTransform,
+  kernel: ({ kernel }) => KERNELS[kernel].label,
+  gaussian: ({ sigma }) => `Desenfoque gaussiano σ ${sigma.toFixed(1)}`,
+  sobel: ({ mode }) => (mode === SobelMode.DIRECTION ? 'Sobel: dirección del gradiente' : 'Sobel: magnitud del gradiente'),
   brightness: ({ amount }) => `Brillo ${signed(amount)}`,
   contrast: ({ amount }) => `Contraste ${signed(amount)}`,
   saturation: ({ amount }) => `Saturación ${signed(amount)} %`,
@@ -363,18 +405,55 @@ export function createColorControls({ slidersContainer, variantsContainer, filte
   controls.set(GRAYSCALE_CONTROL.type, grayscale);
   variantsContainer.append(grayscale.element);
 
-  for (const filter of COLOR_FILTERS) {
+  createFilterButtons(filtersContainer, COLOR_FILTERS, onFilter);
+
+  return {
+    resetControl: (type) => controls.get(type)?.reset(),
+    resetAll: () => controls.forEach((control) => control.reset()),
+  };
+}
+
+/**
+ * Crea un botón por filtro de aplicación directa.
+ *
+ * @param {HTMLElement} container Contenedor de los botones.
+ * @param {ReadonlyArray<{label: string}>} filters Filtros con su etiqueta.
+ * @param {(filter: object) => void} onFilter Se invoca con el filtro pulsado.
+ */
+function createFilterButtons(container, filters, onFilter) {
+  for (const filter of filters) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'button';
     button.textContent = filter.label;
     button.addEventListener('click', () => onFilter(filter));
-    filtersContainer.append(button);
+    container.append(button);
   }
+}
 
+/**
+ * Construye la sección de convolución: desenfoque gaussiano de σ
+ * variable y botones de kernels y detección de bordes.
+ *
+ * @param {object} options
+ * @param {HTMLElement} options.slidersContainer Contenedor del deslizador de σ.
+ * @param {HTMLElement} options.filtersContainer Contenedor de los botones.
+ * @param {(descriptor: object, value: number|null) => void} options.onControlChange
+ *   Se invoca con el valor del deslizador, o null si se desactiva.
+ * @param {(filter: object) => void} options.onFilter Se invoca al pulsar un filtro.
+ * @returns {{ resetControl: (type: string) => void, resetAll: () => void }}
+ */
+export function createConvolutionControls({ slidersContainer, filtersContainer, onControlChange, onFilter }) {
+  const blur = createSlider(BLUR_SLIDER, (value) => onControlChange(BLUR_SLIDER, value));
+  slidersContainer.append(blur.element);
+  createFilterButtons(filtersContainer, CONVOLUTION_FILTERS, onFilter);
   return {
-    resetControl: (type) => controls.get(type)?.reset(),
-    resetAll: () => controls.forEach((control) => control.reset()),
+    resetControl: (type) => {
+      if (type === BLUR_SLIDER.type) {
+        blur.reset();
+      }
+    },
+    resetAll: () => blur.reset(),
   };
 }
 
