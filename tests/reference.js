@@ -4,6 +4,8 @@
  * documento, y así justificar con datos las decisiones de diseño.
  */
 import { ImageBuffer } from '../src/core/ImageBuffer.js';
+import { catmullRomSlopes, evaluateCatmullRom } from '../src/curves/interpolation.js';
+import { clampByte } from '../src/utils/clamp.js';
 import { boundingBox } from '../src/transforms/geometry.js';
 import { applyToPoint, invert, multiply, translate } from '../src/transforms/matrix.js';
 
@@ -74,6 +76,28 @@ export function parametricCircle(cx, cy, radius, steps, plot) {
     const t = (2 * Math.PI * i) / steps;
     plot(Math.round(cx + radius * Math.cos(t)), Math.round(cy + radius * Math.sin(t)));
   }
+}
+
+/**
+ * Curva de tono SIN tabla de consulta: evalúa la spline de Catmull-Rom
+ * para cada canal de cada píxel. Es la alternativa que la tabla de 256
+ * entradas evita; existe solo para medir la diferencia.
+ *
+ * @param {ImageBuffer} buffer
+ * @param {Array<[number, number]>} points Puntos de control de la curva (la misma para los tres canales).
+ * @returns {ImageBuffer}
+ */
+export function toneCurveWithoutLut(buffer, points) {
+  const slopes = catmullRomSlopes(points);
+  const output = new ImageBuffer(buffer.width, buffer.height);
+  const { data } = buffer;
+  for (let i = 0; i < data.length; i += 4) {
+    output.data[i] = clampByte(evaluateCatmullRom(points, slopes, data[i]));
+    output.data[i + 1] = clampByte(evaluateCatmullRom(points, slopes, data[i + 1]));
+    output.data[i + 2] = clampByte(evaluateCatmullRom(points, slopes, data[i + 2]));
+    output.data[i + 3] = data[i + 3];
+  }
+  return output;
 }
 
 /**

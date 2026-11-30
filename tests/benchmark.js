@@ -23,6 +23,7 @@ import {
 } from '../src/filters/color.js';
 import { convolve, convolveSeparable, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
+import { CurveMethod, IDENTITY_CURVE, applyToneCurve } from '../src/curves/toneCurve.js';
 import { computeNormals } from '../src/lighting/normalMap.js';
 import { DEFAULT_LIGHTING, ShadingModel, shade } from '../src/lighting/phong.js';
 import { ParticleSystem } from '../src/particles/ParticleSystem.js';
@@ -35,7 +36,7 @@ import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../sr
 import { Interpolation, downsampleBox } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
-import { forwardMapping, highFrequencyEnergy, parametricCircle } from './reference.js';
+import { forwardMapping, highFrequencyEnergy, parametricCircle, toneCurveWithoutLut } from './reference.js';
 
 /** Resoluciones de prueba de CLAUDE.md, sección 6. */
 const SIZES = [
@@ -70,6 +71,12 @@ function brightnessWithoutLut(buffer, amount) {
   return output;
 }
 
+/** Curva en S de contraste, para medir la curva de tono con y sin tabla de consulta. */
+const S_CURVE = [[0, 0], [64, 40], [192, 215], [255, 255]];
+const S_CURVE_PARAMS = {
+  method: CurveMethod.CATMULL_ROM, master: S_CURVE, red: IDENTITY_CURVE, green: IDENTITY_CURVE, blue: IDENTITY_CURVE,
+};
+
 const FILTERS = [
   ['Grises BT.601', (buffer) => grayscale(buffer, { standard: 'bt601' })],
   ['Sepia', (buffer) => sepia(buffer)],
@@ -80,6 +87,8 @@ const FILTERS = [
   ['Umbral 128', (buffer) => threshold(buffer, { level: 128 })],
   ['Posterización 4', (buffer) => posterize(buffer, { levels: 4 })],
   ['Saturación +50 %', (buffer) => saturation(buffer, { amount: 50 })],
+  ['Curva de tono en S (LUT, maestra)', (buffer) => applyToneCurve(buffer, S_CURVE_PARAMS)],
+  ['Curva de tono en S sin LUT (referencia)', (buffer) => toneCurveWithoutLut(buffer, S_CURVE)],
 ];
 
 /**
