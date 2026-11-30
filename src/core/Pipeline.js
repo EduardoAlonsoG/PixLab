@@ -36,8 +36,16 @@ const STAGE_RANK = Object.freeze({
  * @property {number} id Identificador único dentro del pipeline.
  * @property {string} type Tipo de operación, p. ej. 'brightness'.
  * @property {object} params Parámetros que recibe `fn`.
- * @property {(buffer: import('./ImageBuffer.js').ImageBuffer, params: object) =>
+ * @property {(buffer: import('./ImageBuffer.js').ImageBuffer, params: object, context: ApplyContext) =>
  *   import('./ImageBuffer.js').ImageBuffer} fn Función pura: recibe un buffer y devuelve uno nuevo.
+ */
+
+/**
+ * @typedef {object} ApplyContext
+ * @property {number} scale Escala de la imagen procesada respecto a la
+ *   original: 1 a resolución completa, 1/f en la previsualización reducida.
+ *   Las operaciones con coordenadas absolutas (el recorte) la usan para
+ *   convertir sus parámetros.
  * @property {string} stage Etapa, uno de OperationStage.
  */
 
@@ -137,18 +145,24 @@ export class Pipeline {
    * la imagen sin recorte ni transformación, para que la selección se haga
    * en el espacio de la imagen original.
    *
+   * También se puede aplicar sobre otra fuente, como la copia reducida de
+   * la previsualización, indicando su escala respecto a la original.
+   *
    * @param {object} [options]
    * @param {string[]} [options.excludeStages=[]] Etapas que no se aplican.
+   * @param {import('./ImageBuffer.js').ImageBuffer} [options.source] Fuente alternativa.
+   * @param {number} [options.scale=1] Escala de esa fuente respecto a la original.
    * @returns {import('./ImageBuffer.js').ImageBuffer} Buffer resultante.
    */
-  apply({ excludeStages = [] } = {}) {
-    if (!this.source) {
+  apply({ excludeStages = [], source = this.source, scale = 1 } = {}) {
+    if (!source) {
       throw new Error('El pipeline no tiene imagen de origen.');
     }
-    let result = this.source.clone();
+    const context = { scale };
+    let result = source.clone();
     for (const operation of this.orderedOperations()) {
       if (!excludeStages.includes(operation.stage)) {
-        result = operation.fn(result, operation.params);
+        result = operation.fn(result, operation.params, context);
       }
     }
     return result;

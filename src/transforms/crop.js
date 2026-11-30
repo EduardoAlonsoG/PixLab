@@ -44,13 +44,20 @@ export function clampCropRect(rect, width, height) {
  *
  * Fórmula: destino(i, j) = origen(x + i, y + j),  0 ≤ i < w,  0 ≤ j < h
  *
+ * El rectángulo está en coordenadas de la imagen original. Si el
+ * pipeline trabaja sobre una copia reducida (previsualización), el
+ * contexto indica su escala y el rectángulo se escala igual:
+ * (x, y, w, h) · escala.
+ *
  * @param {ImageBuffer} buffer Imagen de entrada.
- * @param {CropRect} rect Región a conservar, en coordenadas de la imagen.
+ * @param {CropRect} rect Región a conservar, en coordenadas de la imagen original.
+ * @param {{scale?: number}} [context] Escala de la imagen de entrada respecto a la original.
  * @returns {ImageBuffer}
  * @throws {RangeError} Si la región no tiene área dentro de la imagen.
  */
-export function cropBuffer(buffer, rect) {
-  const region = clampCropRect(rect, buffer.width, buffer.height);
+export function cropBuffer(buffer, rect, { scale = 1 } = {}) {
+  const scaled = { x: rect.x * scale, y: rect.y * scale, width: rect.width * scale, height: rect.height * scale };
+  const region = clampCropRect(scaled, buffer.width, buffer.height);
   if (!region) {
     throw new RangeError('La región de recorte queda fuera de la imagen.');
   }

@@ -12,6 +12,7 @@
  * Las funciones escriben el resultado RGBA directamente en `target` a
  * partir de `targetIndex`, para no crear un objeto por cada píxel.
  */
+import { ImageBuffer } from '../core/ImageBuffer.js';
 import { clamp, clampByte } from '../utils/clamp.js';
 
 /** Métodos de interpolación disponibles. */
@@ -116,3 +117,59 @@ export const SAMPLERS = Object.freeze({
   [Interpolation.NEAREST]: sampleNearest,
   [Interpolation.BILINEAR]: sampleBilinear,
 });
+
+/**
+ * Reducción por promedio de áreas (box filter): cada píxel de destino es
+ * el promedio de un bloque de f × f píxeles de origen. A diferencia del
+ * muestreo puntual, considera todos los píxeles que cubre, así que no
+ * produce aliasing al reducir. Se promedia con alfa premultiplicado.
+ *
+ * Fórmulas, para el bloque B de origen del píxel de destino:
+ *   A' = Σ A / |B|
+ *   C' = Σ (A · C) / Σ A       (C' = 0 si Σ A = 0)
+ *
+ * Los bloques del borde derecho e inferior pueden ser incompletos
+ * cuando las dimensiones no son múltiplo de f.
+ *
+ * @param {import('../core/ImageBuffer.js').ImageBuffer} source Imagen de origen.
+ * @param {number} factor Factor de reducción entero, f ≥ 1.
+ * @returns {import('../core/ImageBuffer.js').ImageBuffer}
+ */
+export function downsampleBox(source, factor) {
+  const width = Math.ceil(source.width / factor);
+  const height = Math.ceil(source.height / factor);
+  const output = new ImageBuffer(width, height, null, source.borderMode);
+  const { data } = source;
+  const target = output.data;
+
+  for (let y = 0; y < height; y++) {
+    const yEnd = Math.min(source.height, (y + 1) * factor);
+    for (let x = 0; x < width; x++) {
+      const xEnd = Math.min(source.width, (x + 1) * factor);
+      let alpha = 0;
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      let count = 0;
+      for (let sy = y * factor; sy < yEnd; sy++) {
+        for (let sx = x * factor; sx < xEnd; sx++) {
+          const i = (sy * source.width + sx) * 4;
+          const a = data[i + 3];
+          alpha += a;
+          red += a * data[i];
+          green += a * data[i + 1];
+          blue += a * data[i + 2];
+          count++;
+        }
+      }
+      const out = (y * width + x) * 4;
+      if (alpha > 0) {
+        target[out] = clampByte(red / alpha);
+        target[out + 1] = clampByte(green / alpha);
+        target[out + 2] = clampByte(blue / alpha);
+      }
+      target[out + 3] = clampByte(alpha / count);
+    }
+  }
+  return output;
+}

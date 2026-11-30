@@ -35,37 +35,47 @@ export class Renderer {
     this.imageContext = imageCanvas.getContext('2d');
     /** Factor de zoom fijo, o null en modo "ajustar". */
     this.zoom = null;
+    /** Ancho lógico de la imagen mostrada: el de resolución completa. */
+    this.logicalWidth = imageCanvas.width;
   }
 
   /**
    * Vuelca un buffer en la capa de imagen con putImageData, que copia los
    * píxeles tal cual, sin escalado ni interpolación por parte del navegador.
    *
+   * En la previsualización reducida el buffer es más pequeño que la imagen
+   * real; `logicalSize` indica el tamaño real para que la presentación en
+   * pantalla no cambie: el navegador amplía la vista previa al mismo
+   * tamaño mostrado.
+   *
    * @param {import('./ImageBuffer.js').ImageBuffer} buffer Imagen a mostrar.
+   * @param {{width: number, height: number}} [logicalSize] Tamaño a resolución completa.
    */
-  drawImage(buffer) {
-    this.resizeLayers(buffer.width, buffer.height);
+  drawImage(buffer, logicalSize = buffer) {
+    this.resizeLayers(buffer, logicalSize);
     this.imageContext.putImageData(buffer.toImageData(), 0, 0);
   }
 
   /**
-   * Ajusta la resolución interna de ambas capas y publica en CSS las
-   * dimensiones de la imagen para su escalado de presentación.
-   * Cambiar width/height de un canvas borra su contenido, por eso solo se
-   * reasignan cuando las dimensiones cambian realmente.
+   * Ajusta la resolución interna de las capas y publica en CSS las
+   * dimensiones lógicas de la imagen para su escalado de presentación.
+   * La capa de imagen toma la resolución del buffer; la de partículas,
+   * la resolución lógica. Cambiar width/height de un canvas borra su
+   * contenido, por eso solo se reasignan cuando cambian realmente.
    *
-   * @param {number} width Ancho en píxeles.
-   * @param {number} height Alto en píxeles.
+   * @param {{width: number, height: number}} pixels Resolución del buffer a pintar.
+   * @param {{width: number, height: number}} logical Resolución completa de la imagen.
    */
-  resizeLayers(width, height) {
-    for (const canvas of [this.imageCanvas, this.particleCanvas]) {
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
+  resizeLayers(pixels, logical) {
+    for (const [canvas, size] of [[this.imageCanvas, pixels], [this.particleCanvas, logical]]) {
+      if (canvas.width !== size.width || canvas.height !== size.height) {
+        canvas.width = size.width;
+        canvas.height = size.height;
       }
     }
-    this.stage.style.setProperty('--image-width', `${width}px`);
-    this.stage.style.setProperty('--image-ratio', String(width / height));
+    this.logicalWidth = logical.width;
+    this.stage.style.setProperty('--image-width', `${logical.width}px`);
+    this.stage.style.setProperty('--image-ratio', String(logical.width / logical.height));
   }
 
   /**
@@ -75,7 +85,7 @@ export class Renderer {
    * @returns {number}
    */
   get displayScale() {
-    return this.zoom ?? this.stage.getBoundingClientRect().width / this.imageCanvas.width;
+    return this.zoom ?? this.stage.getBoundingClientRect().width / this.logicalWidth;
   }
 
   /**
