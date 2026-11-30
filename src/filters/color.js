@@ -7,10 +7,19 @@
  * devuelven uno nuevo; el canal alfa se copia sin cambios.
  */
 import { CHANNELS, ImageBuffer } from '../core/ImageBuffer.js';
-import { CHANNEL_MAX, clampByte } from '../utils/clamp.js';
+import { CHANNEL_MAX, clamp, clampByte } from '../utils/clamp.js';
 
 /** Número de niveles distintos de un canal de 8 bits. */
 const CHANNEL_LEVELS = 256;
+
+/** Gris medio: punto fijo del ajuste de contraste. */
+const MID_GRAY = 128;
+
+/** Constante de la fórmula de contraste: el denominador 259 − c nunca se anula para c ≤ 255. */
+const CONTRAST_CONSTANT = 259;
+
+/** Rango admitido para los parámetros de brillo y contraste. */
+export const ADJUSTMENT_RANGE = Object.freeze({ min: -255, max: 255 });
 
 /** Coeficientes de luminancia ITU-R BT.601 (video de definición estándar). */
 export const LUMA_BT601 = Object.freeze({ r: 0.299, g: 0.587, b: 0.114 });
@@ -194,4 +203,47 @@ export function applyChannelLut(buffer, lut) {
  */
 export function invert(buffer) {
   return applyChannelLut(buffer, buildChannelLut((value) => CHANNEL_MAX - value));
+}
+
+/**
+ * Brillo: desplazamiento aditivo de todos los canales.
+ *
+ * Fórmula: C' = C + b,  b ∈ [−255, 255]
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {{amount: number}} params `amount` es el desplazamiento b.
+ * @returns {ImageBuffer}
+ */
+export function brightness(buffer, { amount }) {
+  const offset = clamp(amount, ADJUSTMENT_RANGE.min, ADJUSTMENT_RANGE.max);
+  return applyChannelLut(buffer, buildChannelLut((value) => value + offset));
+}
+
+/**
+ * Factor de contraste para un parámetro c.
+ *
+ * Fórmula: F = 259·(c + 255) / (255·(259 − c))
+ * Valores: c = 0 → F = 1;  c = −255 → F = 0;  c = 255 → F ≈ 129.5
+ *
+ * @param {number} amount Parámetro c en [−255, 255].
+ * @returns {number} Factor F.
+ */
+export function contrastFactor(amount) {
+  const c = clamp(amount, ADJUSTMENT_RANGE.min, ADJUSTMENT_RANGE.max);
+  return (CONTRAST_CONSTANT * (c + CHANNEL_MAX)) / (CHANNEL_MAX * (CONTRAST_CONSTANT - c));
+}
+
+/**
+ * Contraste: escala la distancia de cada canal al gris medio. Con F > 1
+ * los valores se alejan de 128 (más contraste); con F < 1 se acercan.
+ *
+ * Fórmula: C' = F·(C − 128) + 128
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {{amount: number}} params `amount` es el parámetro c en [−255, 255].
+ * @returns {ImageBuffer}
+ */
+export function contrast(buffer, { amount }) {
+  const factor = contrastFactor(amount);
+  return applyChannelLut(buffer, buildChannelLut((value) => factor * (value - MID_GRAY) + MID_GRAY));
 }
