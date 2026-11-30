@@ -23,7 +23,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 | 4 | Convolución, detección de bordes con Sobel, previsualización reducida | Terminada |
 | 5 | Sistema de partículas y exportación PNG/JPG | Terminada |
 | 6 | Iluminación de Phong por mapa de normales | Terminada |
-| 7 | Curva de tono paramétrica: Hermite, Catmull-Rom y Bézier | Pendiente |
+| 7 | Curva de tono paramétrica: Hermite, Catmull-Rom y Bézier | Terminada |
 | 8 | Ruido fractal por desplazamiento del punto medio | Pendiente |
 | 9 | Perspectiva (opcional), deshacer y rehacer, histograma | Pendiente |
 
@@ -36,6 +36,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Primitivas propias:** la interfaz sobre la imagen se dibuja con Bresenham, circunferencia y círculo relleno por punto medio, y recorte de segmentos de Cohen-Sutherland, escribiendo directamente sobre el `ImageData`; nunca con `lineTo`, `arc` ni `strokeRect`.
 - **Zoom** de 25 % a 1600 % con desplazamiento, basado en la transformación ventana-puerto de vista.
 - **Convolución:** motor genérico para kernels de cualquier lado impar (caja, gaussianos, enfoque, relieve, laplaciano), desenfoque gaussiano de σ variable por convolución separable, y detección de bordes de Sobel con visualización de la dirección del gradiente como matiz.
+- **Curva de tono:** curva maestra y por canal editables con puntos de control, construidas con Catmull-Rom (Hermite que interpola) o Bézier por de Casteljau (que aproxima), y aplicadas por tablas de consulta compuestas.
 - **Iluminación:** la luma se interpreta como relieve; sus normales se derivan con Sobel y se iluminan con el modelo de Phong o de Blinn-Phong y una luz puntual que se arrastra sobre la imagen. Incluye la vista del mapa de normales.
 - **Sistema de partículas:** nieve, destellos y bokeh animados sobre la imagen, con integración de Euler semi-implícita, rasterización propia y composición over de Porter-Duff o aditiva, implementadas a mano.
 - **Exportación** a PNG o JPG (con calidad ajustable) a resolución completa, con las partículas en su estado actual.
@@ -94,17 +95,22 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 3. Activar la escala de grises y elegir su variante en el selector; cambiarla con el filtro activo permite comparar las tres al instante. Sepia y negativo se aplican con sus botones.
 4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; los círculos de las esquinas la redimensionan, <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela.
 5. En **Convolución**, activar el desenfoque gaussiano y ajustar σ, o aplicar un kernel o la detección de bordes con sus botones.
-6. En **Iluminación**, activar la casilla y arrastrar sobre la imagen para mover la luz; los deslizadores ajustan el relieve, la altura de la luz y los coeficientes ka, kd, ks y n.
-7. En **Partículas**, elegir un efecto y ajustar su densidad; la línea inferior muestra las partículas vivas y los cuadros por segundo.
-8. En **Archivo → Exportar**, elegir PNG o JPG y pulsar **Descargar**; la casilla decide si se incluyen las partículas.
-9. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
-10. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
+6. En **Curva de tono**, elegir la curva (Maestra, R, G o B) y hacer clic en la gráfica para agregar puntos; arrastrarlos los mueve y doble clic los quita.
+7. En **Iluminación**, activar la casilla y arrastrar sobre la imagen para mover la luz; los deslizadores ajustan el relieve, la altura de la luz y los coeficientes ka, kd, ks y n.
+8. En **Partículas**, elegir un efecto y ajustar su densidad; la línea inferior muestra las partículas vivas y los cuadros por segundo.
+9. En **Archivo → Exportar**, elegir PNG o JPG y pulsar **Descargar**; la casilla decide si se incluyen las partículas.
+10. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
+11. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
 
 ## Evidencias visuales
 
-Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, y el modelo de iluminación de Phong término a término.
+Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, el modelo de iluminación de Phong término a término, y curvas que interpolan contra curvas que aproximan.
 
 ![Comparativas de transformaciones y primitivas](docs/img/comparativas.png)
+
+Editor de la curva de tono con una curva en S de contraste:
+
+![Curva de tono](docs/img/fase7-curva-tono.png)
 
 Iluminación de Phong sobre la imagen, con el manejador de la luz:
 
