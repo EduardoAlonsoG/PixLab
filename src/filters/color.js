@@ -21,6 +21,9 @@ const CONTRAST_CONSTANT = 259;
 /** Rango admitido para los parámetros de brillo y contraste. */
 export const ADJUSTMENT_RANGE = Object.freeze({ min: -255, max: 255 });
 
+/** Rango admitido de niveles por canal en la posterización. */
+export const POSTERIZE_RANGE = Object.freeze({ min: 2, max: CHANNEL_LEVELS });
+
 /** Coeficientes de luminancia ITU-R BT.601 (video de definición estándar). */
 export const LUMA_BT601 = Object.freeze({ r: 0.299, g: 0.587, b: 0.114 });
 
@@ -246,4 +249,52 @@ export function contrastFactor(amount) {
 export function contrast(buffer, { amount }) {
   const factor = contrastFactor(amount);
   return applyChannelLut(buffer, buildChannelLut((value) => factor * (value - MID_GRAY) + MID_GRAY));
+}
+
+/**
+ * Umbralización (binarización): cada píxel pasa a blanco o negro según
+ * su luminancia. La luminancia se cuantiza a 8 bits antes de comparar,
+ * para que umbralizar una imagen dé lo mismo que umbralizar su versión
+ * en escala de grises BT.601.
+ *
+ * Fórmulas:
+ *   Y = round(0.299·R + 0.587·G + 0.114·B)
+ *   C' = 255 si Y ≥ t;  0 en otro caso
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {{level: number}} params `level` es el umbral t en [0, 255].
+ * @returns {ImageBuffer}
+ */
+export function threshold(buffer, { level }) {
+  const source = buffer.data;
+  const output = createOutput(buffer);
+  const target = output.data;
+
+  for (let i = 0; i < source.length; i += CHANNELS) {
+    const y = clampByte(luminance(source[i], source[i + 1], source[i + 2], LUMA_BT601));
+    const value = y >= level ? CHANNEL_MAX : 0;
+    target[i] = value;
+    target[i + 1] = value;
+    target[i + 2] = value;
+    target[i + 3] = source[i + 3];
+  }
+  return output;
+}
+
+/**
+ * Posterización: reduce cada canal a n niveles equiespaciados,
+ * redondeando al nivel más cercano. Con n = 256 la imagen no cambia.
+ *
+ * Fórmulas:
+ *   paso = 255 / (n − 1)
+ *   C' = round(C / paso) · paso
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {{levels: number}} params `levels` es n, entero en [2, 256].
+ * @returns {ImageBuffer}
+ */
+export function posterize(buffer, { levels }) {
+  const n = clamp(Math.round(levels), POSTERIZE_RANGE.min, POSTERIZE_RANGE.max);
+  const step = CHANNEL_MAX / (n - 1);
+  return applyChannelLut(buffer, buildChannelLut((value) => Math.round(value / step) * step));
 }
