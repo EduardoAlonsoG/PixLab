@@ -1062,6 +1062,26 @@ test('Los tres preajustes definen todas las funciones del contrato', () =>
     ['rate', 'spawn', 'accelerate', 'opacity', 'intensity'].every((key) => typeof preset[key] === 'function') &&
     Object.values(BlendMode).includes(preset.blend) && preset.prewarmSeconds > 0));
 
+test('Las partículas vivas no dependen de la resolución: 800×600 y 4000×3000 dan la misma cantidad (±3 %)', () => {
+  const countAt = (width, height, key) => {
+    let seed = 11;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const system = new ParticleSystem({ random });
+    system.configure(key);
+    system.setBounds(width, height);
+    system.prewarm();
+    return system.count;
+  };
+  return ['snow', 'sparkles', 'bokeh'].every((key) => {
+    const small = countAt(800, 600, key);
+    const large = countAt(4000, 3000, key);
+    return small > 0 && Math.abs(small - large) <= Math.ceil(0.03 * small);
+  });
+});
+
 test('Precalentamiento: la nieve aparece ya repartida por toda la altura de la imagen', () => {
   const system = new ParticleSystem();
   system.configure('snow');
