@@ -2,8 +2,8 @@
  * Mediciones de tiempo de los filtros de color y de las transformaciones
  * según el número de píxeles, más los experimentos que justifican el mapeo
  * inverso, la composición de matrices en una sola interpolación, la
- * elección de algoritmos de primitivas, la convolución separable y la
- * previsualización reducida.
+ * elección de algoritmos de primitivas, la convolución separable, la
+ * previsualización reducida y la integración de las partículas.
  * Cada filtro se ejecuta una vez de calentamiento (para que el compilador
  * JIT optimice el ciclo) y luego RUNS veces; se reporta la mediana.
  *
@@ -22,6 +22,8 @@ import {
 } from '../src/filters/color.js';
 import { convolve, convolveSeparable, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
+import { ParticleSystem } from '../src/particles/ParticleSystem.js';
+import { PRESETS } from '../src/particles/presets.js';
 import { midpointCircle } from '../src/primitives/circle.js';
 import { clipLine } from '../src/primitives/clip.js';
 import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
@@ -414,6 +416,81 @@ function previewTable() {
   ].join('\n');
 }
 
+/**
+ * Costo de un cuadro de animación (simular, limpiar la capa, dibujar y
+ * volcarla con putImageData) según el preajuste y las partículas vivas,
+ * sobre una capa de 1280×720. El sistema se mantiene lleno elevando la
+ * densidad, de modo que cada cuadro emite las que mueren.
+ *
+ * @returns {string}
+ */
+function particlesTable() {
+  const layer = new ImageBuffer(1280, 720);
+  const canvas = new OffscreenCanvas(layer.width, layer.height);
+  const context = canvas.getContext('2d');
+  const frameSeconds = 1 / 60;
+  const rows = [
+    '| Preajuste | Partículas | ms por cuadro | Cuadros por segundo posibles |',
+    '| --- | --- | --- | --- |',
+  ];
+  // Densidades realistas (100 % y 300 %, el máximo de la interfaz) y luego cantidades forzadas
+  const scenarios = [{ density: 1 }, { density: 3 }, ...[500, 1000, 2000, 4000].map((count) => ({ count }))];
+  for (const key of ['snow', 'sparkles', 'bokeh']) {
+    for (const { density, count } of scenarios) {
+      const system = new ParticleSystem(count ? { maxParticles: count } : {});
+      system.configure(key);
+      system.setBounds(layer.width, layer.height);
+      system.density = density ?? 1e6;
+      system.prewarm();
+      const frame = () => {
+        system.step(frameSeconds);
+        layer.data.fill(0);
+        system.render(layer);
+        context.putImageData(layer.toImageData(), 0, 0);
+      };
+      for (let i = 0; i < 5; i++) {
+        frame();
+      }
+      const ms = median(Array.from({ length: 30 }, () => measure(frame).ms));
+      const label = density ? `${PRESETS[key].label}, densidad ${density * 100} %` : PRESETS[key].label;
+      rows.push(`| ${label} | ${system.count} | ${ms.toFixed(2)} | ${Math.floor(1000 / ms)} |`);
+    }
+  }
+  return rows.join('\n');
+}
+
+/**
+ * Euler explícito contra semi-implícito en un oscilador armónico
+ * x'' = −ω²·x (ω = 2π, un ciclo por segundo), desde x = 1, v = 0, con
+ * dt = 1/30 s. La energía E = ½v² + ½ω²x² debería conservarse.
+ *
+ * @returns {string}
+ */
+function integrationTable() {
+  const omega = 2 * Math.PI;
+  const dt = 1 / 30;
+  const energy = (x, v) => 0.5 * v * v + 0.5 * omega * omega * x * x;
+  const initial = energy(1, 0);
+  const rows = [
+    '| Tiempo simulado | E / E₀, Euler explícito | E / E₀, Euler semi-implícito |',
+    '| --- | --- | --- |',
+  ];
+  let explicit = { x: 1, v: 0 };
+  let semi = { x: 1, v: 0 };
+  for (let step = 1; step <= 300; step++) {
+    // Explícito: la posición usa la velocidad ANTERIOR
+    explicit = { x: explicit.x + explicit.v * dt, v: explicit.v - omega * omega * explicit.x * dt };
+    // Semi-implícito: primero la velocidad, luego la posición con la velocidad NUEVA
+    const v = semi.v - omega * omega * semi.x * dt;
+    semi = { x: semi.x + v * dt, v };
+    if (step % 60 === 0 || step === 30) {
+      rows.push(`| ${(step * dt).toFixed(0)} s | ${(energy(explicit.x, explicit.v) / initial).toFixed(2)} | ` +
+        `${(energy(semi.x, semi.v) / initial).toFixed(3)} |`);
+    }
+  }
+  return rows.join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -432,6 +509,10 @@ document.getElementById('results').textContent = [
   separableTable(),
   '## Previsualización reducida contra cálculo completo',
   previewTable(),
+  '## Partículas: costo por cuadro según la cantidad (capa de 1280×720)',
+  particlesTable(),
+  '## Integración numérica: Euler explícito contra semi-implícito',
+  integrationTable(),
   '## Primitivas: Bresenham contra DDA',
   linesTable(),
   '## Primitivas: recorte de guías largas (zoom 1600 %, vista de 1920×1080)',
