@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixLab · Comparativas</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 24px; background: #121417; color: #e4e7ec; font: 14px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 16px; margin: 28px 0 4px; }
+    p { margin: 0 0 12px; color: #8b93a1; max-width: 900px; }
+    .pair { display: flex; flex-wrap: wrap; gap: 24px; }
+    figure { margin: 0; }
+    figcaption { margin-top: 6px; font-size: 13px; }
+    /* Ampliación solo de presentación: cada píxel se ve como un bloque, sin suavizado */
+    canvas { display: block; width: 384px; height: 384px; image-rendering: pixelated; background: #ff00ff; }
+  </style>
+  <script type="module" src="comparativas.js"></script>
+</head>
+<body>
+  <h1>Comparativas de transformaciones geométricas</h1>
+  <p>Figuras para el documento técnico. Cada panel muestra la misma región de 96×96 px del resultado, ampliada 4× sin suavizado.
+     El fondo magenta marca los píxeles transparentes, es decir, los huecos.
+     Se usa una imagen de prueba generada; puedes cargar una fotografía propia: <input type="file" id="photo" accept="image/*"></p>
+
+  <h2>1. Mapeo directo contra mapeo inverso (rotación 30°)</h2>
+  <p>El mapeo directo deja huecos donde ningún píxel de origen cae al redondear; el inverso asigna un valor a todo píxel de destino.</p>
+  <div class="pair">
+    <figure><canvas id="forward" width="96" height="96"></canvas><figcaption id="forward-caption">Mapeo directo</figcaption></figure>
+    <figure><canvas id="inverse" width="96" height="96"></canvas><figcaption>Mapeo inverso, vecino más cercano: 0 huecos</figcaption></figure>
+  </div>
+
+  <h2>2. Vecino más cercano contra bilineal (rotación 30°)</h2>
+  <p>El vecino más cercano produce bordes dentados; la bilineal los suaviza a costa de cierto desenfoque.</p>
+  <div class="pair">
+    <figure><canvas id="nearest" width="96" height="96"></canvas><figcaption>Vecino más cercano</figcaption></figure>
+    <figure><canvas id="bilinear" width="96" height="96"></canvas><figcaption>Bilineal</figcaption></figure>
+  </div>
+
+  <h2>3. Una sola interpolación contra interpolaciones sucesivas (bilineal)</h2>
+  <p>Componer las matrices permite interpolar una sola vez; encadenar transformaciones acumula el desenfoque.</p>
+  <div class="pair">
+    <figure><canvas id="single" width="96" height="96"></canvas><figcaption>Rotación de 60° en una pasada</figcaption></figure>
+    <figure><canvas id="chained" width="96" height="96"></canvas><figcaption>Seis rotaciones sucesivas de 10°</figcaption></figure>
+  </div>
+</body>
+</html>

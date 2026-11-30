@@ -1,0 +1,97 @@
+/**
+ * Genera las figuras comparativas de la fase 3 con el código real del
+ * proyecto. La imagen de prueba se dibuja con la API de canvas solo como
+ * entrada; todas las transformaciones usan los módulos de src/transforms.
+ *
+ * Uso: servir el proyecto por HTTP y abrir /tests/comparativas.html.
+ */
+import { ImageBuffer } from '../src/core/ImageBuffer.js';
+import { cropBuffer } from '../src/transforms/crop.js';
+import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
+import { Interpolation } from '../src/transforms/sampling.js';
+import { forwardMapping } from './reference.js';
+
+/** Lado de la región que se muestra en cada panel. */
+const PANEL = 96;
+
+/**
+ * Imagen de prueba con bordes nítidos en varias direcciones: tablero,
+ * líneas finas y círculos, que hacen visibles los artefactos de muestreo.
+ *
+ * @returns {ImageBuffer}
+ */
+function testPattern() {
+  const size = 320;
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f2f2f2';
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < size; y += 16) {
+    for (let x = (y / 16) % 2 === 0 ? 0 : 16; x < size; x += 32) {
+      ctx.fillStyle = '#1e3a8a';
+      ctx.fillRect(x, y, 16, 16);
+    }
+  }
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 2;
+  for (let r = 20; r < 160; r += 18) {
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  return ImageBuffer.fromImageData(ctx.getImageData(0, 0, size, size));
+}
+
+/**
+ * Dibuja la región central de 96×96 de un buffer en un canvas del documento.
+ *
+ * @param {string} id Identificador del canvas.
+ * @param {ImageBuffer} buffer Resultado completo.
+ */
+function showCenter(id, buffer) {
+  const region = cropBuffer(buffer, {
+    x: Math.floor(buffer.width / 2 - PANEL / 2),
+    y: Math.floor(buffer.height / 2 - PANEL / 2),
+    width: PANEL,
+    height: PANEL,
+  });
+  document.getElementById(id).getContext('2d').putImageData(region.toImageData(), 0, 0);
+}
+
+/**
+ * Calcula y dibuja las tres comparativas sobre una imagen.
+ *
+ * @param {ImageBuffer} source
+ */
+function render(source) {
+  const rotation30 = { ...IDENTITY_TRANSFORM, rotation: 30 };
+
+  const { result, holes, covered } = forwardMapping(source, buildTransformMatrix(source.width, source.height, rotation30));
+  showCenter('forward', result);
+  document.getElementById('forward-caption').textContent =
+    `Mapeo directo: ${holes} huecos (${((holes / covered) * 100).toFixed(1)} % de la región)`;
+  showCenter('inverse', transformBuffer(source, { ...rotation30, interpolation: Interpolation.NEAREST }));
+
+  showCenter('nearest', transformBuffer(source, { ...rotation30, interpolation: Interpolation.NEAREST }));
+  showCenter('bilinear', transformBuffer(source, rotation30));
+
+  showCenter('single', transformBuffer(source, { ...IDENTITY_TRANSFORM, rotation: 60 }));
+  let chained = source;
+  for (let step = 0; step < 6; step++) {
+    chained = transformBuffer(chained, { ...IDENTITY_TRANSFORM, rotation: 10 });
+  }
+  showCenter('chained', chained);
+}
+
+document.getElementById('photo').addEventListener('change', async (event) => {
+  const [file] = event.target.files;
+  if (file) {
+    const image = new Image();
+    image.src = URL.createObjectURL(file);
+    await image.decode();
+    render(ImageBuffer.fromImageElement(image));
+    URL.revokeObjectURL(image.src);
+  }
+});
+
+render(testPattern());
