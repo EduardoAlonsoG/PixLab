@@ -212,6 +212,7 @@ export const BLUR_SLIDER = Object.freeze({
   initial: SIGMA_RANGE_TENTHS.initial,
   toggle: true,
   toParam: (value) => value / SIGMA_TENTHS,
+  fromParam: (sigma) => Math.round(sigma * SIGMA_TENTHS),
   format: (value) => {
     const side = 2 * gaussianRadius(value / SIGMA_TENTHS) + 1;
     return `σ ${(value / SIGMA_TENTHS).toFixed(1)} · ${side}×${side}`;
@@ -255,7 +256,8 @@ const OPERATION_LABELS = Object.freeze({
  *
  * @param {object} descriptor Elemento de COLOR_SLIDERS o TRANSFORM_SLIDERS.
  * @param {(value: number|null) => void} onChange Valor nuevo, o null si el control queda neutro o inactivo.
- * @returns {{ element: HTMLElement, reset: () => void, setValue: (value: number) => void }}
+ * @returns {{ element: HTMLElement, reset: () => void, setValue: (value: number) => void,
+ *   display: (param: number|null) => void }}
  */
 function createSlider(descriptor, onChange) {
   const element = document.createElement('div');
@@ -331,7 +333,24 @@ function createSlider(descriptor, onChange) {
     handleInput();
   };
 
-  return { element, reset, setValue };
+  /**
+   * Muestra el valor de un parámetro sin notificarlo (al restaurar un
+   * estado del historial). `fromParam` convierte el parámetro al valor
+   * entero del deslizador; con null el control vuelve a su estado inicial.
+   */
+  const display = (param) => {
+    if (param === null || param === undefined) {
+      reset();
+      return;
+    }
+    range.value = String(descriptor.fromParam ? descriptor.fromParam(param) : param);
+    if (toggle) {
+      toggle.checked = true;
+    }
+    refresh();
+  };
+
+  return { element, reset, setValue, display };
 }
 
 /**
@@ -339,7 +358,7 @@ function createSlider(descriptor, onChange) {
  *
  * @param {object} descriptor Descriptor con `options`, como GRAYSCALE_CONTROL.
  * @param {(value: string|null) => void} onChange Variante elegida, o null si el filtro se desactiva.
- * @returns {{ element: HTMLElement, reset: () => void }}
+ * @returns {{ element: HTMLElement, reset: () => void, display: (value: string|null) => void }}
  */
 function createVariantSelect(descriptor, onChange) {
   const element = document.createElement('div');
@@ -383,7 +402,18 @@ function createVariantSelect(descriptor, onChange) {
   };
   reset();
 
-  return { element, reset };
+  /** Muestra una variante activa sin notificarla; con null vuelve al estado inicial. */
+  const display = (value) => {
+    if (value === null || value === undefined) {
+      reset();
+      return;
+    }
+    select.value = value;
+    toggle.checked = true;
+    element.classList.add('is-active');
+  };
+
+  return { element, reset, display };
 }
 
 /**
@@ -397,7 +427,8 @@ function createVariantSelect(descriptor, onChange) {
  * @param {(descriptor: object, value: number|string|null) => void} options.onControlChange
  *   Se invoca con el valor nuevo de un control con estado, o con null si vuelve a ser neutro o se desactiva.
  * @param {(filter: object) => void} options.onFilter Se invoca al pulsar un filtro directo.
- * @returns {{ resetControl: (type: string) => void, resetAll: () => void }}
+ * @returns {{ display: (type: string, params?: object|null) => void, resetAll: () => void }}
+ *   `display` muestra los parámetros de una operación en su control sin notificar (null lo restablece).
  */
 export function createColorControls({ slidersContainer, variantsContainer, filtersContainer, onControlChange, onFilter }) {
   /** Controles con estado (deslizadores y selector), por tipo de operación. */
@@ -405,19 +436,22 @@ export function createColorControls({ slidersContainer, variantsContainer, filte
 
   for (const descriptor of COLOR_SLIDERS) {
     const slider = createSlider(descriptor, (value) => onControlChange(descriptor, value));
-    controls.set(descriptor.type, slider);
+    controls.set(descriptor.type, { control: slider, param: descriptor.param });
     slidersContainer.append(slider.element);
   }
 
   const grayscale = createVariantSelect(GRAYSCALE_CONTROL, (value) => onControlChange(GRAYSCALE_CONTROL, value));
-  controls.set(GRAYSCALE_CONTROL.type, grayscale);
+  controls.set(GRAYSCALE_CONTROL.type, { control: grayscale, param: GRAYSCALE_CONTROL.param });
   variantsContainer.append(grayscale.element);
 
   createFilterButtons(filtersContainer, COLOR_FILTERS, onFilter);
 
   return {
-    resetControl: (type) => controls.get(type)?.reset(),
-    resetAll: () => controls.forEach((control) => control.reset()),
+    display: (type, params = null) => {
+      const entry = controls.get(type);
+      entry?.control.display(params ? params[entry.param] : null);
+    },
+    resetAll: () => controls.forEach(({ control }) => control.reset()),
   };
 }
 
@@ -449,16 +483,16 @@ function createFilterButtons(container, filters, onFilter) {
  * @param {(descriptor: object, value: number|null) => void} options.onControlChange
  *   Se invoca con el valor del deslizador, o null si se desactiva.
  * @param {(filter: object) => void} options.onFilter Se invoca al pulsar un filtro.
- * @returns {{ resetControl: (type: string) => void, resetAll: () => void }}
+ * @returns {{ display: (type: string, params?: object|null) => void, resetAll: () => void }}
  */
 export function createConvolutionControls({ slidersContainer, filtersContainer, onControlChange, onFilter }) {
   const blur = createSlider(BLUR_SLIDER, (value) => onControlChange(BLUR_SLIDER, value));
   slidersContainer.append(blur.element);
   createFilterButtons(filtersContainer, CONVOLUTION_FILTERS, onFilter);
   return {
-    resetControl: (type) => {
+    display: (type, params = null) => {
       if (type === BLUR_SLIDER.type) {
-        blur.reset();
+        blur.display(params ? params[BLUR_SLIDER.param] : null);
       }
     },
     resetAll: () => blur.reset(),
@@ -491,7 +525,7 @@ function createCheckbox(text) {
  * @param {HTMLElement} options.container Contenedor de los controles.
  * @param {(params: object) => void} options.onChange Recibe los parámetros de transformBuffer:
  *   rotación en grados, escalas y sesgados como factores, reflexiones e interpolación.
- * @returns {{ reset: () => void }}
+ * @returns {{ reset: () => void, display: (params: object|null) => void }}
  */
 export function createTransformControls({ container, onChange }) {
   const values = {};
@@ -571,18 +605,39 @@ export function createTransformControls({ container, onChange }) {
     interpolationRow,
   );
 
-  return {
-    reset: () => {
-      for (const descriptor of TRANSFORM_SLIDERS) {
-        values[descriptor.type] = descriptor.initial;
-        sliders.get(descriptor.type).reset();
-      }
-      flips.flipX = false;
-      flips.flipY = false;
-      flipControls.forEach((checkbox) => { checkbox.checked = false; });
-      select.value = Interpolation.BILINEAR;
-    },
+  const reset = () => {
+    for (const descriptor of TRANSFORM_SLIDERS) {
+      values[descriptor.type] = descriptor.initial;
+      sliders.get(descriptor.type).reset();
+    }
+    flips.flipX = false;
+    flips.flipY = false;
+    flipControls.forEach((checkbox) => { checkbox.checked = false; });
+    select.value = Interpolation.BILINEAR;
   };
+
+  /** Muestra los parámetros de una transformación sin notificar; null la restablece. */
+  const display = (params) => {
+    reset();
+    if (!params) {
+      return;
+    }
+    values.rotation = params.rotation;
+    values.scaleX = Math.round(params.scaleX * HUNDREDTHS);
+    values.scaleY = Math.round(params.scaleY * HUNDREDTHS);
+    values.shearX = Math.round(params.shearX * HUNDREDTHS);
+    values.shearY = Math.round(params.shearY * HUNDREDTHS);
+    for (const descriptor of TRANSFORM_SLIDERS) {
+      sliders.get(descriptor.type).display(values[descriptor.type]);
+    }
+    flips.flipX = params.flipX;
+    flips.flipY = params.flipY;
+    flipControls[0].checked = params.flipX;
+    flipControls[1].checked = params.flipY;
+    select.value = params.interpolation;
+  };
+
+  return { reset, display };
 }
 
 /** Nombres de las curvas y de los métodos para la interfaz. */
@@ -614,7 +669,7 @@ function describeToneCurve(params) {
  * @param {HTMLSelectElement} options.method Selector del método.
  * @param {HTMLButtonElement} options.resetButton Botón que devuelve las curvas a la identidad.
  * @param {(params: object, dragging: boolean) => void} options.onChange Curvas nuevas y si se está arrastrando.
- * @returns {{ reset: () => void }}
+ * @returns {{ reset: () => void, display: (params: object|null) => void }}
  */
 export function createCurveControls({ canvas, channels, method, resetButton, onChange }) {
   const editor = new CurveEditor(canvas, onChange);
@@ -639,14 +694,28 @@ export function createCurveControls({ canvas, channels, method, resetButton, onC
     onChange(editor.params, false);
   });
 
-  return {
-    reset: () => {
-      method.value = CurveMethod.CATMULL_ROM;
-      editor.method = CurveMethod.CATMULL_ROM;
-      selectChannel('master');
-      editor.resetCurves();
-    },
+  const reset = () => {
+    method.value = CurveMethod.CATMULL_ROM;
+    editor.method = CurveMethod.CATMULL_ROM;
+    selectChannel('master');
+    editor.resetCurves();
   };
+
+  /** Muestra las curvas de una operación sin notificar; null las restablece. */
+  const display = (params) => {
+    if (!params) {
+      reset();
+      return;
+    }
+    method.value = params.method;
+    editor.method = params.method;
+    for (const channel of Object.keys(CURVE_NAMES)) {
+      editor.curves[channel] = params[channel].map(([x, y]) => [x, y]);
+    }
+    editor.redraw();
+  };
+
+  return { reset, display };
 }
 
 /** Nombres de los modos de mezcla del ruido. */
@@ -664,11 +733,13 @@ export const NOISE_SLIDERS = Object.freeze([
   {
     type: 'hurst', label: 'Rugosidad H', min: 0, max: 100, initial: Math.round(DEFAULT_NOISE.hurst * HUNDREDTHS),
     toParam: (value) => value / HUNDREDTHS,
+    fromParam: (hurst) => Math.round(hurst * HUNDREDTHS),
     format: (value) => `H ${(value / HUNDREDTHS).toFixed(2)} · D = ${(SURFACE_DIMENSION - value / HUNDREDTHS).toFixed(2)}`,
   },
   {
     type: 'intensity', label: 'Intensidad', min: 0, max: 100, initial: Math.round(DEFAULT_NOISE.intensity * HUNDREDTHS),
-    toParam: (value) => value / HUNDREDTHS, format: (value) => `${value} %`,
+    toParam: (value) => value / HUNDREDTHS, fromParam: (intensity) => Math.round(intensity * HUNDREDTHS),
+    format: (value) => `${value} %`,
   },
 ]);
 
@@ -691,7 +762,7 @@ function describeNoise(params) {
  * @param {object} options
  * @param {HTMLElement} options.container Contenedor de los controles.
  * @param {(params: object|null) => void} options.onChange Parámetros del ruido, o null si se desactiva.
- * @returns {{ reset: () => void }}
+ * @returns {{ reset: () => void, display: (params: object|null) => void }}
  */
 export function createNoiseControls({ container, onChange }) {
   const values = {};
@@ -748,17 +819,32 @@ export function createNoiseControls({ container, onChange }) {
   select.addEventListener('change', activate);
   container.append(header, ...sliders.map((slider) => slider.element), reseed);
 
-  return {
-    reset: () => {
-      toggle.checked = false;
-      select.value = DEFAULT_NOISE.mode;
-      seed = DEFAULT_NOISE.seed;
-      NOISE_SLIDERS.forEach((descriptor, index) => {
-        values[descriptor.type] = descriptor.initial;
-        sliders[index].reset();
-      });
-    },
+  const reset = () => {
+    toggle.checked = false;
+    select.value = DEFAULT_NOISE.mode;
+    seed = DEFAULT_NOISE.seed;
+    NOISE_SLIDERS.forEach((descriptor, index) => {
+      values[descriptor.type] = descriptor.initial;
+      sliders[index].reset();
+    });
   };
+
+  /** Muestra los parámetros de una operación de ruido sin notificar; null la restablece. */
+  const display = (params) => {
+    if (!params) {
+      reset();
+      return;
+    }
+    toggle.checked = true;
+    select.value = params.mode;
+    seed = params.seed;
+    NOISE_SLIDERS.forEach((descriptor, index) => {
+      values[descriptor.type] = descriptor.fromParam(params[descriptor.type]);
+      sliders[index].display(params[descriptor.type]);
+    });
+  };
+
+  return { reset, display };
 }
 
 /** Nombres de los modelos de sombreado para la interfaz. */
@@ -778,27 +864,32 @@ const STRENGTH_TENTHS = 10;
 export const LIGHTING_SLIDERS = Object.freeze([
   {
     type: 'strength', label: 'Relieve', min: 0, max: 100, initial: Math.round(DEFAULT_LIGHTING.strength * STRENGTH_TENTHS),
-    toParam: (value) => value / STRENGTH_TENTHS, format: (value) => (value / STRENGTH_TENTHS).toFixed(1),
+    toParam: (value) => value / STRENGTH_TENTHS, fromParam: (strength) => Math.round(strength * STRENGTH_TENTHS),
+    format: (value) => (value / STRENGTH_TENTHS).toFixed(1),
   },
   {
     type: 'lightZ', label: 'Altura de la luz', min: 5, max: 200, initial: Math.round(DEFAULT_LIGHTING.lightZ * HUNDREDTHS),
-    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+    toParam: (value) => value / HUNDREDTHS, fromParam: (param) => Math.round(param * HUNDREDTHS),
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
   },
   {
     type: 'ambient', label: 'Ambiental ka', min: 0, max: 100, initial: Math.round(DEFAULT_LIGHTING.ambient * HUNDREDTHS),
-    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+    toParam: (value) => value / HUNDREDTHS, fromParam: (param) => Math.round(param * HUNDREDTHS),
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
   },
   {
     type: 'diffuse', label: 'Difusa kd', min: 0, max: 200, initial: Math.round(DEFAULT_LIGHTING.diffuse * HUNDREDTHS),
-    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+    toParam: (value) => value / HUNDREDTHS, fromParam: (param) => Math.round(param * HUNDREDTHS),
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
   },
   {
     type: 'specular', label: 'Especular ks', min: 0, max: 200, initial: Math.round(DEFAULT_LIGHTING.specular * HUNDREDTHS),
-    toParam: (value) => value / HUNDREDTHS, format: (value) => (value / HUNDREDTHS).toFixed(2),
+    toParam: (value) => value / HUNDREDTHS, fromParam: (param) => Math.round(param * HUNDREDTHS),
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
   },
   {
     type: 'shininess', label: 'Brillo n', min: 1, max: 128, initial: DEFAULT_LIGHTING.shininess,
-    toParam: (value) => value, format: String,
+    toParam: (value) => value, fromParam: (shininess) => shininess, format: String,
   },
 ]);
 
@@ -825,7 +916,7 @@ function describeLighting(params) {
  * @param {object} options
  * @param {HTMLElement} options.container Contenedor de los controles.
  * @param {(params: object|null) => void} options.onChange Parámetros del modelo, o null si se desactiva.
- * @returns {{ reset: () => void }}
+ * @returns {{ reset: () => void, display: (params: object|null) => void }}
  */
 export function createLightingControls({ container, onChange }) {
   const values = {};
@@ -871,16 +962,30 @@ export function createLightingControls({ container, onChange }) {
   });
   container.append(header, ...sliders.map((slider) => slider.element));
 
-  return {
-    reset: () => {
-      toggle.checked = false;
-      select.value = DEFAULT_LIGHTING.model;
-      LIGHTING_SLIDERS.forEach((descriptor, index) => {
-        values[descriptor.type] = descriptor.initial;
-        sliders[index].reset();
-      });
-    },
+  const reset = () => {
+    toggle.checked = false;
+    select.value = DEFAULT_LIGHTING.model;
+    LIGHTING_SLIDERS.forEach((descriptor, index) => {
+      values[descriptor.type] = descriptor.initial;
+      sliders[index].reset();
+    });
   };
+
+  /** Muestra los parámetros de una iluminación sin notificar; null la restablece. */
+  const display = (params) => {
+    if (!params) {
+      reset();
+      return;
+    }
+    toggle.checked = true;
+    select.value = params.model;
+    LIGHTING_SLIDERS.forEach((descriptor, index) => {
+      values[descriptor.type] = descriptor.fromParam(params[descriptor.type]);
+      sliders[index].display(params[descriptor.type]);
+    });
+  };
+
+  return { reset, display };
 }
 
 /** Densidad de partículas en porcentaje de la tasa de emisión del preajuste. */
