@@ -3,7 +3,8 @@
  * según el número de píxeles, más los experimentos que justifican el mapeo
  * inverso, la composición de matrices en una sola interpolación, la
  * elección de algoritmos de primitivas, la convolución separable, la
- * previsualización reducida y la integración de las partículas.
+ * previsualización reducida, la integración de las partículas y la
+ * iluminación.
  * Cada filtro se ejecuta una vez de calentamiento (para que el compilador
  * JIT optimice el ciclo) y luego RUNS veces; se reporta la mediana.
  *
@@ -22,6 +23,8 @@ import {
 } from '../src/filters/color.js';
 import { convolve, convolveSeparable, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
+import { computeNormals } from '../src/lighting/normalMap.js';
+import { DEFAULT_LIGHTING, ShadingModel, shade } from '../src/lighting/phong.js';
 import { ParticleSystem } from '../src/particles/ParticleSystem.js';
 import { PRESETS } from '../src/particles/presets.js';
 import { midpointCircle } from '../src/primitives/circle.js';
@@ -491,6 +494,34 @@ function integrationTable() {
   return rows.join('\n');
 }
 
+/**
+ * Costo de la iluminación: el mapa de normales (luma y dos convoluciones
+ * de Sobel) y el sombreado por píxel, por separado, a cada resolución.
+ *
+ * @returns {string}
+ */
+function lightingTable() {
+  const rows = [
+    '| Resolución | Mapa de normales (ms) | Sombreado Blinn-Phong (ms) | Sombreado Phong (ms) | Total sin caché (ms) |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const buffer of buffers) {
+    const time = (run) => {
+      run();
+      return median(Array.from({ length: RUNS }, () => measure(run).ms));
+    };
+    // Cada medición del mapa usa una fuerza distinta para que la caché no acierte
+    let strength = 1;
+    const normalsMs = time(() => computeNormals(buffer, (strength += 0.001)));
+    computeNormals(buffer, DEFAULT_LIGHTING.strength);
+    const blinnMs = time(() => shade(buffer, DEFAULT_LIGHTING));
+    const phongMs = time(() => shade(buffer, { ...DEFAULT_LIGHTING, model: ShadingModel.PHONG }));
+    rows.push(`| ${buffer.width}×${buffer.height} | ${normalsMs.toFixed(1)} | ${blinnMs.toFixed(1)} | ` +
+      `${phongMs.toFixed(1)} | ${(normalsMs + blinnMs).toFixed(1)} |`);
+  }
+  return rows.join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -509,6 +540,8 @@ document.getElementById('results').textContent = [
   separableTable(),
   '## Previsualización reducida contra cálculo completo',
   previewTable(),
+  '## Iluminación: mapa de normales y sombreado',
+  lightingTable(),
   '## Partículas: costo por cuadro según la cantidad (capa de 1280×720)',
   particlesTable(),
   '## Integración numérica: Euler explícito contra semi-implícito',
