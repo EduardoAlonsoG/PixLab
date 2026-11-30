@@ -7,7 +7,10 @@
  * devuelven uno nuevo; el canal alfa se copia sin cambios.
  */
 import { CHANNELS, ImageBuffer } from '../core/ImageBuffer.js';
-import { clampByte } from '../utils/clamp.js';
+import { CHANNEL_MAX, clampByte } from '../utils/clamp.js';
+
+/** Número de niveles distintos de un canal de 8 bits. */
+const CHANNEL_LEVELS = 256;
 
 /** Coeficientes de luminancia ITU-R BT.601 (video de definición estándar). */
 export const LUMA_BT601 = Object.freeze({ r: 0.299, g: 0.587, b: 0.114 });
@@ -138,4 +141,57 @@ export function applyColorMatrix(buffer, matrix) {
  */
 export function sepia(buffer) {
   return applyColorMatrix(buffer, SEPIA_MATRIX);
+}
+
+/**
+ * Construye una tabla de consulta (LUT) para una función de transferencia
+ * por canal. Como un canal de 8 bits solo puede valer 0..255, la función
+ * se evalúa 256 veces en lugar de una vez por cada canal de cada píxel.
+ *
+ * Fórmula: LUT[v] = clamp(round(f(v)), 0, 255),  v ∈ {0, …, 255}
+ *
+ * @param {(value: number) => number} transfer Función de transferencia f.
+ * @returns {Uint8ClampedArray} Tabla de 256 entradas.
+ */
+export function buildChannelLut(transfer) {
+  const lut = new Uint8ClampedArray(CHANNEL_LEVELS);
+  for (let value = 0; value < CHANNEL_LEVELS; value++) {
+    lut[value] = clampByte(transfer(value));
+  }
+  return lut;
+}
+
+/**
+ * Aplica la misma tabla de consulta a los canales R, G y B de cada píxel.
+ *
+ * Fórmula: C' = LUT[C],  C ∈ {R, G, B};  A' = A
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {Uint8ClampedArray} lut Tabla de 256 entradas.
+ * @returns {ImageBuffer}
+ */
+export function applyChannelLut(buffer, lut) {
+  const source = buffer.data;
+  const output = createOutput(buffer);
+  const target = output.data;
+
+  for (let i = 0; i < source.length; i += CHANNELS) {
+    target[i] = lut[source[i]];
+    target[i + 1] = lut[source[i + 1]];
+    target[i + 2] = lut[source[i + 2]];
+    target[i + 3] = source[i + 3];
+  }
+  return output;
+}
+
+/**
+ * Negativo: inversión de cada canal respecto al máximo.
+ *
+ * Fórmula: C' = 255 − C
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @returns {ImageBuffer}
+ */
+export function invert(buffer) {
+  return applyChannelLut(buffer, buildChannelLut((value) => CHANNEL_MAX - value));
 }
