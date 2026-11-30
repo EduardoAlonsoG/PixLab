@@ -31,6 +31,8 @@ import {
 } from '../src/filters/convolution.js';
 import { KERNELS, gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { BlendMode, blendAdditive, blendOver, flattenLayers, flattenOnto } from '../src/core/compositing.js';
+import { computeNormals } from '../src/lighting/normalMap.js';
+import { DEFAULT_LIGHTING, ShadingModel, lightingTerms, shade } from '../src/lighting/phong.js';
 import { Particle } from '../src/particles/Particle.js';
 import { ParticleSystem } from '../src/particles/ParticleSystem.js';
 import { PRESETS, linearFade } from '../src/particles/presets.js';
@@ -1089,6 +1091,152 @@ test('Precalentamiento: la nieve aparece ya repartida por toda la altura de la i
   system.prewarm();
   const lowest = Math.max(...system.particles.map((p) => p.y));
   return system.count > 100 && lowest > 450;
+});
+
+// --- Iluminación -----------------------------------------------------------------
+
+/**
+ * Rampa horizontal de grises: valor 10·x en la columna x.
+ *
+ * @param {number} width
+ * @param {number} height
+ * @param {number} [step=10] Incremento por columna.
+ * @returns {ImageBuffer}
+ */
+function ramp(width, height, step = 10) {
+  return grayImage(Array.from({ length: height }, () => Array.from({ length: width }, (_, x) => step * x)));
+}
+
+test('Normales: una imagen plana tiene N = (0, 0, 1) en todos los píxeles', () => {
+  const { nx, ny, nz } = computeNormals(grayImage([[90, 90, 90], [90, 90, 90]]), 5);
+  return nx.every((v) => v === 0) && ny.every((v) => Math.abs(v) === 0) && nz.every((v) => v === 1);
+});
+
+test('Normales de una rampa h = 10x/255: dx = 8·(10/255), N = normalizar(−0.3137, 0, 1) → nx = −0.2993', () => {
+  const { nx, ny, nz, width } = computeNormals(ramp(8, 5), 1);
+  const p = 2 * width + 4;
+  return Math.abs(nx[p] + 0.2993) < 1e-3 && Math.abs(ny[p]) < 1e-6 && Math.abs(nz[p] - 0.9542) < 1e-3;
+});
+
+test('Normales en caché: misma entrada y fuerza devuelve el mismo objeto; otra fuerza recalcula', () => {
+  const image = ramp(6, 4);
+  const first = computeNormals(image, 2);
+  return computeNormals(image, 2) === first && computeNormals(image, 3) !== first;
+});
+
+test('Phong: luz sobre la normal da difuso 1 y especular 1 en ambos modelos', () => {
+  const terms = { diffuse: 0, specular: 0 };
+  lightingTerms(0, 0, 1, 0, 0, 5, 10, ShadingModel.PHONG, terms);
+  const phong = { ...terms };
+  lightingTerms(0, 0, 1, 0, 0, 5, 10, ShadingModel.BLINN_PHONG, terms);
+  return phong.diffuse === 1 && phong.specular === 1 && terms.diffuse === 1 && terms.specular === 1;
+});
+
+test('Luz a 60°: difuso cos 60° = 0.5; especular Phong (n = 1) = R·V = 0.5; Blinn-Phong = N·H = cos 30° = 0.866', () => {
+  const terms = { diffuse: 0, specular: 0 };
+  const [lx, lz] = [Math.sin(Math.PI / 3), Math.cos(Math.PI / 3)];
+  lightingTerms(0, 0, 1, lx, 0, lz, 1, ShadingModel.PHONG, terms);
+  const phong = { ...terms };
+  lightingTerms(0, 0, 1, lx, 0, lz, 1, ShadingModel.BLINN_PHONG, terms);
+  return Math.abs(phong.diffuse - 0.5) < 1e-12 && Math.abs(phong.specular - 0.5) < 1e-12 &&
+    Math.abs(terms.specular - Math.cos(Math.PI / 6)) < 1e-12;
+});
+
+test('Luz detrás de la superficie: sin difuso ni especular', () => {
+  const terms = { diffuse: 1, specular: 1 };
+  lightingTerms(0, 0, 1, 1, 0, -1, 8, ShadingModel.PHONG, terms);
+  return terms.diffuse === 0 && terms.specular === 0;
+});
+
+test('Sombreado: con ka = 1, kd = 0 y ks = 0 la imagen no cambia (C′ = C·ka)', () => {
+  const source = noise();
+  const result = shade(source, { ...DEFAULT_LIGHTING, ambient: 1, diffuse: 0, specular: 0 });
+  return result.data.every((value, i) => value === source.data[i]);
+});
+
+test('Sombreado difuso: el píxel bajo la luz es más claro que una esquina lejana', () => {
+  const flat = grayImage(Array.from({ length: 21 }, () => new Array(21).fill(200)));
+  const result = shade(flat, { ...DEFAULT_LIGHTING, lightX: 0.5, lightY: 0.5, lightZ: 0.2, ambient: 0, diffuse: 1, specular: 0 });
+  return result.getPixel(10, 10).r === 200 && result.getPixel(0, 0).r < 100;
+});
+
+test('Mapa de normales: una superficie plana se codifica como (128, 128, 255)', () => {
+  const result = shade(grayImage([[50, 50], [50, 50]]), { ...DEFAULT_LIGHTING, model: ShadingModel.NORMALS });
+  return pixelsOf(result).every((pixel) => pixel.slice(0, 3).join() === '128,128,255');
+});
+
+test('Vista previa: a la mitad de resolución con escala ½ la rampa da las mismas normales', () => {
+  const full = computeNormals(ramp(16, 8, 10), 1);
+  const half = computeNormals(ramp(8, 4, 20), 1 * 0.5);
+  return Math.abs(full.nx[3 * 16 + 8] - half.nx[1 * 8 + 4]) < 1e-6;
+});
+
+// --- Memorización del pipeline -------------------------------------------------
+
+/**
+ * Pipeline de dos operaciones que cuentan cuántas veces se ejecutan.
+ *
+ * @returns {{pipeline: Pipeline, calls: number[], ids: number[]}}
+ */
+function countingPipeline() {
+  const calls = [0, 0];
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  const ids = [0, 1].map((k) => pipeline.addOperation({
+    type: `op${k}`,
+    params: { value: k },
+    fn: (buffer) => {
+      calls[k]++;
+      return buffer.clone();
+    },
+    stage: OperationStage.PIXEL,
+  }));
+  return { pipeline, calls, ids };
+}
+
+test('Memorización: repetir sin cambios no ejecuta ninguna operación', () => {
+  const { pipeline, calls } = countingPipeline();
+  pipeline.apply({ memoize: true });
+  pipeline.apply({ memoize: true });
+  return calls.join() === '1,1';
+});
+
+test('Memorización: cambiar la última operación solo recalcula esa', () => {
+  const { pipeline, calls, ids } = countingPipeline();
+  pipeline.apply({ memoize: true });
+  pipeline.updateOperation(ids[1], { value: 9 });
+  pipeline.apply({ memoize: true });
+  return calls.join() === '1,2';
+});
+
+test('Memorización: cambiar la primera recalcula todo; sin memoize siempre se recalcula', () => {
+  const { pipeline, calls, ids } = countingPipeline();
+  pipeline.apply({ memoize: true });
+  pipeline.updateOperation(ids[0], { value: 7 });
+  pipeline.apply({ memoize: true });
+  pipeline.apply();
+  pipeline.apply();
+  return calls.join() === '4,4';
+});
+
+test('Memorización: la primera operación recibe el mismo buffer aunque cambien sus parámetros', () => {
+  const inputs = [];
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  const id = pipeline.addOperation({
+    type: 'spy', params: { value: 0 }, fn: (buffer) => { inputs.push(buffer); return buffer.clone(); }, stage: OperationStage.PIXEL,
+  });
+  pipeline.apply({ memoize: true });
+  pipeline.updateOperation(id, { value: 1 });
+  pipeline.apply({ memoize: true });
+  return inputs.length === 2 && inputs[0] === inputs[1];
+});
+
+test('Memorización: otra fuente u otra escala no reutiliza resultados', () => {
+  const { pipeline, calls } = countingPipeline();
+  pipeline.apply({ memoize: true });
+  pipeline.apply({ memoize: true, source: noise(), scale: 0.5 });
+  return calls.join() === '2,2';
 });
 
 // --- Reporte -----------------------------------------------------------------
