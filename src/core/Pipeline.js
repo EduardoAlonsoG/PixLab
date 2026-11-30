@@ -172,11 +172,14 @@ export class Pipeline {
     }
     const context = { scale };
     const contextKey = `${scale}|${excludeStages.join(',')}`;
-    const previous = memoize && this.memo?.source === source && this.memo.contextKey === contextKey
-      ? this.memo.steps
-      : [];
+    const valid = memoize && this.memo?.source === source && this.memo.contextKey === contextKey;
+    const previous = valid ? this.memo.steps : [];
     const steps = [];
-    let result = source.clone();
+    // La copia inicial también se reutiliza: así la entrada de la primera
+    // operación es el mismo buffer entre aplicaciones y sus cachés (como el
+    // mapa de normales de la iluminación) siguen siendo válidas.
+    const initial = valid ? this.memo.initial : source.clone();
+    let result = initial;
     let reusing = true;
     for (const operation of this.orderedOperations()) {
       if (excludeStages.includes(operation.stage)) {
@@ -192,7 +195,7 @@ export class Pipeline {
       }
       steps.push({ key, result });
     }
-    this.memo = memoize ? { source, contextKey, steps } : null;
+    this.memo = memoize ? { source, contextKey, initial, steps } : null;
     return result;
   }
 }
