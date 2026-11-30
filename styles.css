@@ -25,6 +25,11 @@
   --checker-dark: #1f2227;
   --checker-size: 16px;
 
+  /* Guías sobre la imagen: trazo claro y oscuro para verse en cualquier fondo */
+  --guide-light: #ffffff;
+  --guide-dark: #000000;
+  --guide-shade: rgb(0 0 0 / 0.55);
+
   /* Medidas */
   --panel-width: 320px;
   --space-1: 4px;
@@ -152,6 +157,42 @@ body {
 .layer--particles {
   z-index: 2;
   pointer-events: none;
+}
+
+/* Herramienta de recorte: la guía va encima de todas las capas */
+.stage.is-cropping {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.crop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* La sombra enorme oscurece todo lo que queda fuera de la selección */
+.crop-selection {
+  position: absolute;
+  border: 1px dashed var(--guide-light);
+  outline: 1px dashed var(--guide-dark);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 100vmax var(--guide-shade);
+}
+
+.crop-selection__size {
+  position: absolute;
+  left: var(--space-1);
+  top: var(--space-1);
+  padding: 1px var(--space-2);
+  border-radius: 3px;
+  background: var(--guide-shade);
+  color: var(--guide-light);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
 }
 
 .empty-state {
@@ -424,6 +465,28 @@ body {
 .control__range {
   width: 100%;
   margin-top: var(--space-1);
+}
+
+/* Casillas con etiqueta, en fila */
+.checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
 }
 
 /* Control en una sola fila: casilla, etiqueta y selector */

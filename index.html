@@ -21,6 +21,12 @@
         <div class="stage" id="stage" hidden>
           <canvas id="image-layer" class="layer layer--image"></canvas>
           <canvas id="particle-layer" class="layer layer--particles" aria-hidden="true"></canvas>
+          <!-- Guía de la herramienta de recorte: visible solo mientras se selecciona -->
+          <div class="crop-overlay" id="crop-overlay" hidden>
+            <div class="crop-selection" id="crop-selection" hidden>
+              <span class="crop-selection__size" id="crop-size"></span>
+            </div>
+          </div>
         </div>
 
         <div class="empty-state" id="empty-state">
@@ -60,6 +66,24 @@
         <!-- Controles de edición: deshabilitados hasta que se carga una imagen -->
         <fieldset class="editing" id="editing-controls" disabled>
           <legend class="visually-hidden">Edición</legend>
+
+          <details class="section" open>
+            <summary class="section__title">Transformaciones</summary>
+            <div class="section__body">
+              <h2 class="section__subtitle">Recorte</h2>
+              <button type="button" class="button" id="crop-start">Recortar…</button>
+              <div class="crop-actions" id="crop-actions" hidden>
+                <p class="hint">Arrastra sobre la imagen original para seleccionar la región. <kbd>Enter</kbd> aplica, <kbd>Esc</kbd> cancela.</p>
+                <div class="button-grid">
+                  <button type="button" class="button button--primary" id="crop-confirm" disabled>Aplicar recorte</button>
+                  <button type="button" class="button" id="crop-cancel">Cancelar</button>
+                </div>
+              </div>
+
+              <h2 class="section__subtitle">Transformación afín</h2>
+              <div class="control-list" id="transform-controls"></div>
+            </div>
+          </details>
 
           <details class="section" open>
             <summary class="section__title">Color</summary>

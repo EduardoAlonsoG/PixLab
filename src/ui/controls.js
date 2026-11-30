@@ -4,6 +4,7 @@
  * eventos de la interfaz en llamadas a callbacks; no conoce el pipeline.
  */
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
+import { Interpolation } from '../transforms/sampling.js';
 import { CHANNEL_MAX, CHANNEL_MIN } from '../utils/clamp.js';
 
 /** Umbral inicial del deslizador de binarización: gris medio. */
@@ -87,8 +88,108 @@ const GRAYSCALE_NAMES = Object.freeze(
   Object.fromEntries(GRAYSCALE_CONTROL.options.map(({ value, label }) => [value, label])),
 );
 
+/** Los deslizadores de escala y sesgado trabajan en centésimas (100 = factor 1). */
+const HUNDREDTHS = 100;
+
+/** Rango de los deslizadores de escala, en porcentaje. */
+const SCALE_PERCENT_RANGE = Object.freeze({ min: 10, max: 200 });
+
+/**
+ * Límite del sesgado, en centésimas: ±0.75 mantiene la matriz de sesgado
+ * lejos de ser singular, pues su determinante es 1 − shx·shy ≥ 0.4375.
+ */
+const SHEAR_LIMIT_HUNDREDTHS = 75;
+
+/** Paso de los botones de giro rápido, en grados. */
+const QUARTER_TURN_DEGREES = 90;
+
+const HALF_TURN_DEGREES = 180;
+const FULL_TURN_DEGREES = 360;
+
+/**
+ * Deslizadores de la transformación afín. Todos modifican una sola
+ * operación del pipeline (CLAUDE.md, sección 3.2), así que `neutral` es
+ * el valor identidad de cada parámetro.
+ */
+export const TRANSFORM_SLIDERS = Object.freeze([
+  {
+    type: 'rotation', label: 'Rotación', min: -HALF_TURN_DEGREES, max: HALF_TURN_DEGREES,
+    initial: 0, neutral: 0, format: (value) => `${value}°`,
+  },
+  {
+    type: 'scaleX', label: 'Escala X', min: SCALE_PERCENT_RANGE.min, max: SCALE_PERCENT_RANGE.max,
+    initial: HUNDREDTHS, neutral: HUNDREDTHS,
+    format: (value) => `${value} %`,
+  },
+  {
+    type: 'scaleY', label: 'Escala Y', min: SCALE_PERCENT_RANGE.min, max: SCALE_PERCENT_RANGE.max,
+    initial: HUNDREDTHS, neutral: HUNDREDTHS,
+    format: (value) => `${value} %`,
+  },
+  {
+    type: 'shearX', label: 'Sesgado X', min: -SHEAR_LIMIT_HUNDREDTHS, max: SHEAR_LIMIT_HUNDREDTHS,
+    initial: 0, neutral: 0,
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+  {
+    type: 'shearY', label: 'Sesgado Y', min: -SHEAR_LIMIT_HUNDREDTHS, max: SHEAR_LIMIT_HUNDREDTHS,
+    initial: 0, neutral: 0,
+    format: (value) => (value / HUNDREDTHS).toFixed(2),
+  },
+]);
+
+/** Nombres de los métodos de interpolación para la interfaz. */
+const INTERPOLATION_NAMES = Object.freeze({
+  [Interpolation.BILINEAR]: 'Bilineal',
+  [Interpolation.NEAREST]: 'Vecino más cercano',
+});
+
+/**
+ * Lleva un ángulo al intervalo [−180, 180).
+ *
+ * Fórmula: θ' = ((θ + 180) mod 360 + 360) mod 360 − 180
+ *
+ * @param {number} degrees
+ * @returns {number}
+ */
+function wrapDegrees(degrees) {
+  return ((((degrees + HALF_TURN_DEGREES) % FULL_TURN_DEGREES) + FULL_TURN_DEGREES) % FULL_TURN_DEGREES)
+    - HALF_TURN_DEGREES;
+}
+
+/**
+ * Texto de una transformación afín: solo los parámetros distintos de la identidad.
+ *
+ * @param {object} params Parámetros de transformBuffer.
+ * @returns {string}
+ */
+function describeTransform(params) {
+  const percent = (factor) => Math.round(factor * HUNDREDTHS);
+  const parts = [];
+  if (params.rotation !== 0) {
+    parts.push(`${params.rotation}°`);
+  }
+  if (params.flipX) {
+    parts.push('reflejo horizontal');
+  }
+  if (params.flipY) {
+    parts.push('reflejo vertical');
+  }
+  if (params.scaleX !== 1 || params.scaleY !== 1) {
+    parts.push(params.scaleX === params.scaleY
+      ? `escala ${percent(params.scaleX)} %`
+      : `escala ${percent(params.scaleX)} × ${percent(params.scaleY)} %`);
+  }
+  if (params.shearX !== 0 || params.shearY !== 0) {
+    parts.push(`sesgo ${params.shearX.toFixed(2)}, ${params.shearY.toFixed(2)}`);
+  }
+  return `Transformación: ${parts.join(', ')} (${INTERPOLATION_NAMES[params.interpolation].toLowerCase()})`;
+}
+
 /** Texto que describe cada tipo de operación en la lista. */
 const OPERATION_LABELS = Object.freeze({
+  crop: ({ x, y, width, height }) => `Recorte ${width} × ${height} desde (${x}, ${y})`,
+  transform: describeTransform,
   brightness: ({ amount }) => `Brillo ${signed(amount)}`,
   contrast: ({ amount }) => `Contraste ${signed(amount)}`,
   saturation: ({ amount }) => `Saturación ${signed(amount)} %`,
@@ -102,9 +203,9 @@ const OPERATION_LABELS = Object.freeze({
 /**
  * Crea la fila de un deslizador: etiqueta, valor visible y control de rango.
  *
- * @param {object} descriptor Elemento de COLOR_SLIDERS.
- * @param {(value: number|null) => void} onChange Valor nuevo, o null si el filtro se desactiva.
- * @returns {{ element: HTMLElement, reset: () => void }}
+ * @param {object} descriptor Elemento de COLOR_SLIDERS o TRANSFORM_SLIDERS.
+ * @param {(value: number|null) => void} onChange Valor nuevo, o null si el control queda neutro o inactivo.
+ * @returns {{ element: HTMLElement, reset: () => void, setValue: (value: number) => void }}
  */
 function createSlider(descriptor, onChange) {
   const element = document.createElement('div');
@@ -150,14 +251,15 @@ function createSlider(descriptor, onChange) {
     element.classList.toggle('is-active', isActive());
   };
 
-  range.addEventListener('input', () => {
+  const handleInput = () => {
     // Mover un deslizador con casilla lo activa automáticamente
     if (toggle) {
       toggle.checked = true;
     }
     refresh();
     onChange(isActive() ? currentValue() : null);
-  });
+  };
+  range.addEventListener('input', handleInput);
 
   toggle?.addEventListener('change', () => {
     refresh();
@@ -173,7 +275,13 @@ function createSlider(descriptor, onChange) {
   };
   reset();
 
-  return { element, reset };
+  /** Fija el valor desde código y lo notifica como si el usuario lo hubiera movido. */
+  const setValue = (value) => {
+    range.value = String(value);
+    handleInput();
+  };
+
+  return { element, reset, setValue };
 }
 
 /**
@@ -267,6 +375,126 @@ export function createColorControls({ slidersContainer, variantsContainer, filte
   return {
     resetControl: (type) => controls.get(type)?.reset(),
     resetAll: () => controls.forEach((control) => control.reset()),
+  };
+}
+
+/**
+ * Crea una casilla con etiqueta.
+ *
+ * @param {string} text Texto de la etiqueta.
+ * @returns {{ element: HTMLLabelElement, checkbox: HTMLInputElement }}
+ */
+function createCheckbox(text) {
+  const element = document.createElement('label');
+  element.className = 'checkbox';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.className = 'control__toggle';
+  element.append(checkbox, text);
+  return { element, checkbox };
+}
+
+/**
+ * Construye la sección de transformaciones: rotación con giros rápidos de
+ * 90°, reflexiones, escala y sesgado por eje, y método de interpolación.
+ * Todos los controles describen una sola transformación afín; cada cambio
+ * notifica el conjunto completo de parámetros.
+ *
+ * @param {object} options
+ * @param {HTMLElement} options.container Contenedor de los controles.
+ * @param {(params: object) => void} options.onChange Recibe los parámetros de transformBuffer:
+ *   rotación en grados, escalas y sesgados como factores, reflexiones e interpolación.
+ * @returns {{ reset: () => void }}
+ */
+export function createTransformControls({ container, onChange }) {
+  const values = {};
+  const flips = { flipX: false, flipY: false };
+
+  const select = document.createElement('select');
+  select.id = 'control-interpolation';
+  select.className = 'control__select';
+  for (const method of [Interpolation.BILINEAR, Interpolation.NEAREST]) {
+    select.add(new Option(INTERPOLATION_NAMES[method], method));
+  }
+
+  const notify = () => onChange({
+    rotation: values.rotation,
+    scaleX: values.scaleX / HUNDREDTHS,
+    scaleY: values.scaleY / HUNDREDTHS,
+    shearX: values.shearX / HUNDREDTHS,
+    shearY: values.shearY / HUNDREDTHS,
+    flipX: flips.flipX,
+    flipY: flips.flipY,
+    interpolation: select.value,
+  });
+
+  const sliders = new Map();
+  for (const descriptor of TRANSFORM_SLIDERS) {
+    values[descriptor.type] = descriptor.initial;
+    const slider = createSlider(descriptor, (value) => {
+      values[descriptor.type] = value ?? descriptor.neutral;
+      notify();
+    });
+    sliders.set(descriptor.type, slider);
+  }
+
+  // Giros rápidos de ±90° sobre el valor actual de la rotación
+  const turns = document.createElement('div');
+  turns.className = 'button-grid';
+  for (const [text, direction] of [['↺ 90°', -1], ['↻ 90°', 1]]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button';
+    button.textContent = text;
+    button.addEventListener('click', () => {
+      sliders.get('rotation').setValue(wrapDegrees(values.rotation + direction * QUARTER_TURN_DEGREES));
+    });
+    turns.append(button);
+  }
+
+  const flipRow = document.createElement('div');
+  flipRow.className = 'checkbox-row';
+  const flipControls = [['flipX', 'Reflejar horizontal'], ['flipY', 'Reflejar vertical']].map(([key, text]) => {
+    const { element, checkbox } = createCheckbox(text);
+    checkbox.addEventListener('change', () => {
+      flips[key] = checkbox.checked;
+      notify();
+    });
+    flipRow.append(element);
+    return checkbox;
+  });
+
+  const interpolationRow = document.createElement('div');
+  interpolationRow.className = 'control control--inline';
+  const interpolationLabel = document.createElement('label');
+  interpolationLabel.className = 'control__label';
+  interpolationLabel.htmlFor = select.id;
+  interpolationLabel.textContent = 'Interpolación';
+  interpolationRow.append(interpolationLabel, select);
+  select.addEventListener('change', notify);
+
+  container.append(
+    sliders.get('rotation').element,
+    turns,
+    flipRow,
+    sliders.get('scaleX').element,
+    sliders.get('scaleY').element,
+    sliders.get('shearX').element,
+    sliders.get('shearY').element,
+    interpolationRow,
+  );
+
+  return {
+    reset: () => {
+      for (const descriptor of TRANSFORM_SLIDERS) {
+        values[descriptor.type] = descriptor.initial;
+        sliders.get(descriptor.type).reset();
+      }
+      flips.flipX = false;
+      flips.flipY = false;
+      flipControls.forEach((checkbox) => { checkbox.checked = false; });
+      select.value = Interpolation.BILINEAR;
+    },
   };
 }
 
