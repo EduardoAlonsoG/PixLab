@@ -83,3 +83,59 @@ export function grayscale(buffer, { standard = 'bt601' } = {}) {
   }
   return output;
 }
+
+/** Matriz de color del tono sepia: cada fila produce un canal de salida. */
+export const SEPIA_MATRIX = Object.freeze([
+  Object.freeze([0.393, 0.769, 0.189]),
+  Object.freeze([0.349, 0.686, 0.168]),
+  Object.freeze([0.272, 0.534, 0.131]),
+]);
+
+/**
+ * Transformación lineal del espacio RGB con una matriz 3x3: el color de
+ * cada píxel se trata como vector columna y se multiplica por la matriz.
+ *
+ * Fórmula:
+ *   [R']   [m00 m01 m02]   [R]
+ *   [G'] = [m10 m11 m12] · [G]
+ *   [B']   [m20 m21 m22]   [B]
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @param {ReadonlyArray<ReadonlyArray<number>>} matrix Matriz 3x3 por filas.
+ * @returns {ImageBuffer}
+ */
+export function applyColorMatrix(buffer, matrix) {
+  // Los coeficientes se extraen una vez fuera del ciclo
+  const [[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]] = matrix;
+  const source = buffer.data;
+  const output = createOutput(buffer);
+  const target = output.data;
+
+  for (let i = 0; i < source.length; i += CHANNELS) {
+    const r = source[i];
+    const g = source[i + 1];
+    const b = source[i + 2];
+    target[i] = clampByte(m00 * r + m01 * g + m02 * b);
+    target[i + 1] = clampByte(m10 * r + m11 * g + m12 * b);
+    target[i + 2] = clampByte(m20 * r + m21 * g + m22 * b);
+    target[i + 3] = source[i + 3];
+  }
+  return output;
+}
+
+/**
+ * Tono sepia por transformación matricial RGB. Las filas de la matriz
+ * suman más de 1 en R y G, por lo que los tonos claros se saturan hacia
+ * un blanco cálido; el acotamiento a [0, 255] es imprescindible.
+ *
+ * Fórmulas:
+ *   R' = 0.393·R + 0.769·G + 0.189·B
+ *   G' = 0.349·R + 0.686·G + 0.168·B
+ *   B' = 0.272·R + 0.534·G + 0.131·B
+ *
+ * @param {ImageBuffer} buffer Imagen de entrada.
+ * @returns {ImageBuffer}
+ */
+export function sepia(buffer) {
+  return applyColorMatrix(buffer, SEPIA_MATRIX);
+}
