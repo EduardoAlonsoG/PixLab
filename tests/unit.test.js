@@ -31,6 +31,7 @@ import {
 } from '../src/filters/convolution.js';
 import { KERNELS, gaussianKernel, gaussianWeights1D } from '../src/filters/kernels.js';
 import { BlendMode, blendAdditive, blendOver, flattenLayers, flattenOnto } from '../src/core/compositing.js';
+import { DEFAULT_HISTORY_LIMIT, History } from '../src/core/History.js';
 import { bezierPoint, catmullRomSlopes, evaluateCatmullRom, hermite, hermiteBasis } from '../src/curves/interpolation.js';
 import {
   CurveMethod,
@@ -1350,6 +1351,71 @@ test('Ruido en la vista previa: a media resolución con escala ½ coincide con e
   const half = applyNoise(gray(128, 64), params, { scale: 0.5 });
   return [[100, 50], [30, 10], [200, 120]].every(([x, y]) =>
     Math.abs(full.getPixel(x, y).r - half.getPixel(x / 2, y / 2).r) <= 6);
+});
+
+// --- Historial de deshacer y rehacer ------------------------------------------
+
+test('Historial: deshacer y rehacer recorren los estados en orden', () => {
+  const history = new History();
+  history.reset('A');
+  history.push('B');
+  history.push('C');
+  return history.undo() === 'B' && history.undo() === 'A' && history.undo() === null &&
+    history.redo() === 'B' && history.redo() === 'C' && history.redo() === null;
+});
+
+test('Historial: un estado nuevo tras deshacer descarta lo que se podía rehacer', () => {
+  const history = new History();
+  history.reset('A');
+  history.push('B');
+  history.undo();
+  history.push('D');
+  return !history.canRedo && history.undo() === 'A';
+});
+
+test('Historial: registrar el mismo estado que el actual no agrega nada', () => {
+  const history = new History();
+  history.reset('A');
+  return history.push('A') === false && !history.canUndo;
+});
+
+test(`Historial: límite de ${DEFAULT_HISTORY_LIMIT} estados, se descarta el más antiguo`, () => {
+  const history = new History();
+  history.reset('0');
+  for (let i = 1; i <= 40; i++) {
+    history.push(String(i));
+  }
+  let undos = 0;
+  let oldest = null;
+  for (let state = history.undo(); state !== null; state = history.undo()) {
+    undos++;
+    oldest = state;
+  }
+  return history.states.length === DEFAULT_HISTORY_LIMIT && undos === DEFAULT_HISTORY_LIMIT - 1 && oldest === '11';
+});
+
+test('Pipeline: snapshot y restore reproducen el mismo resultado y conservan los ids', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  pipeline.addOperation({ type: 'brightness', params: { amount: 40 }, fn: brightness, stage: OperationStage.PIXEL });
+  pipeline.addOperation({ type: 'invert', params: {}, fn: invert, stage: OperationStage.PIXEL });
+  const before = pipeline.apply();
+  const saved = JSON.stringify(pipeline.snapshot());
+  pipeline.clear();
+  const functions = { brightness, invert };
+  pipeline.restore(JSON.parse(saved), (type) => functions[type]);
+  const after = pipeline.apply();
+  const newId = pipeline.addOperation({ type: 'invert', params: {}, fn: invert, stage: OperationStage.PIXEL });
+  return before.data.every((v, i) => v === after.data[i]) && pipeline.operations.map((op) => op.id).join() === `1,2,${newId}` && newId === 3;
+});
+
+test('Pipeline: el snapshot es una copia; editar después no lo altera', () => {
+  const pipeline = new Pipeline();
+  pipeline.setSource(noise());
+  const id = pipeline.addOperation({ type: 'brightness', params: { amount: 40 }, fn: brightness, stage: OperationStage.PIXEL });
+  const snapshot = pipeline.snapshot();
+  pipeline.updateOperation(id, { amount: 90 });
+  return snapshot[0].params.amount === 40;
 });
 
 // --- Memorización del pipeline -------------------------------------------------
