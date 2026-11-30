@@ -56,6 +56,8 @@ export class Pipeline {
     /** @type {Operation[]} Operaciones en orden de inserción. */
     this.operations = [];
     this.nextId = 1;
+    /** Resultados intermedios de la última aplicación memorizada, o null. */
+    this.memo = null;
   }
 
   /**
@@ -148,23 +150,49 @@ export class Pipeline {
    * También se puede aplicar sobre otra fuente, como la copia reducida de
    * la previsualización, indicando su escala respecto a la original.
    *
+   * Memorización del prefijo (`memoize`): se guardan los resultados
+   * intermedios de cada operación junto con una clave de su id y sus
+   * parámetros. En la siguiente aplicación con la misma fuente y contexto,
+   * mientras las operaciones coincidan con las guardadas se reutiliza su
+   * resultado, y solo se recalcula desde la primera que cambió. Al mover un
+   * deslizador de la última operación, las anteriores no se repiten. Es
+   * válido porque las operaciones son funciones puras; se usa solo con
+   * imágenes pequeñas o vistas previas, para acotar la memoria retenida.
+   *
    * @param {object} [options]
    * @param {string[]} [options.excludeStages=[]] Etapas que no se aplican.
    * @param {import('./ImageBuffer.js').ImageBuffer} [options.source] Fuente alternativa.
    * @param {number} [options.scale=1] Escala de esa fuente respecto a la original.
+   * @param {boolean} [options.memoize=false] Reutilizar el prefijo que no cambió.
    * @returns {import('./ImageBuffer.js').ImageBuffer} Buffer resultante.
    */
-  apply({ excludeStages = [], source = this.source, scale = 1 } = {}) {
+  apply({ excludeStages = [], source = this.source, scale = 1, memoize = false } = {}) {
     if (!source) {
       throw new Error('El pipeline no tiene imagen de origen.');
     }
     const context = { scale };
+    const contextKey = `${scale}|${excludeStages.join(',')}`;
+    const previous = memoize && this.memo?.source === source && this.memo.contextKey === contextKey
+      ? this.memo.steps
+      : [];
+    const steps = [];
     let result = source.clone();
+    let reusing = true;
     for (const operation of this.orderedOperations()) {
-      if (!excludeStages.includes(operation.stage)) {
+      if (excludeStages.includes(operation.stage)) {
+        continue;
+      }
+      const key = `${operation.id}:${JSON.stringify(operation.params)}`;
+      const cached = reusing ? previous[steps.length] : undefined;
+      if (cached && cached.key === key) {
+        result = cached.result;
+      } else {
+        reusing = false;
         result = operation.fn(result, operation.params, context);
       }
+      steps.push({ key, result });
     }
+    this.memo = memoize ? { source, contextKey, steps } : null;
     return result;
   }
 }
