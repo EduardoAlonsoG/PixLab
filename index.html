@@ -65,6 +65,20 @@
             </dl>
 
             <p class="status" id="status" role="status" aria-live="polite"></p>
+
+            <div class="export" id="export-controls" hidden>
+              <h2 class="section__subtitle">Exportar</h2>
+              <div class="control control--inline">
+                <label class="control__label" for="export-format">Formato</label>
+                <select id="export-format" class="control__select">
+                  <option value="PNG">PNG</option>
+                  <option value="JPEG">JPG</option>
+                </select>
+              </div>
+              <div id="export-quality"></div>
+              <label class="checkbox"><input type="checkbox" id="export-particles" class="control__toggle" checked> Incluir partículas</label>
+              <button type="button" class="button button--primary" id="export-button">Descargar</button>
+            </div>
           </div>
         </details>
 
@@ -109,6 +123,18 @@
               <div class="control-list" id="convolution-sliders"></div>
               <h2 class="section__subtitle">Kernels</h2>
               <div class="button-grid" id="convolution-filters"></div>
+            </div>
+          </details>
+
+          <details class="section" open>
+            <summary class="section__title">Partículas</summary>
+            <div class="section__body">
+              <div class="control control--inline">
+                <label class="control__label" for="particle-preset">Efecto</label>
+                <select id="particle-preset" class="control__select"></select>
+              </div>
+              <div class="control-list" id="particle-sliders"></div>
+              <p class="hint mono" id="particle-stats"></p>
             </div>
           </details>
 

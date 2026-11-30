@@ -6,6 +6,7 @@
 import { ADJUSTMENT_RANGE, POSTERIZE_RANGE, SATURATION_RANGE } from '../filters/color.js';
 import { SobelMode } from '../filters/convolution.js';
 import { KERNELS, gaussianRadius } from '../filters/kernels.js';
+import { PRESETS } from '../particles/presets.js';
 import { Interpolation } from '../transforms/sampling.js';
 import { CHANNEL_MAX, CHANNEL_MIN } from '../utils/clamp.js';
 
@@ -575,6 +576,77 @@ export function createTransformControls({ container, onChange }) {
       select.value = Interpolation.BILINEAR;
     },
   };
+}
+
+/** Densidad de partículas en porcentaje de la tasa de emisión del preajuste. */
+const DENSITY_SLIDER = Object.freeze({
+  type: 'density',
+  label: 'Densidad',
+  min: 10,
+  max: 300,
+  initial: 100,
+  format: (value) => `${value} %`,
+});
+
+/** Calidad de compresión JPG en porcentaje. */
+const QUALITY_SLIDER = Object.freeze({
+  type: 'quality',
+  label: 'Calidad JPG',
+  min: 10,
+  max: 100,
+  initial: 92,
+  format: (value) => `${value} %`,
+});
+
+/**
+ * Construye la sección de partículas: selector de efecto, densidad y una
+ * línea con las estadísticas de la animación.
+ *
+ * @param {object} options
+ * @param {HTMLSelectElement} options.select Selector de efecto.
+ * @param {HTMLElement} options.slidersContainer Contenedor del deslizador de densidad.
+ * @param {(presetKey: string|null) => void} options.onPresetChange Efecto elegido, o null para ninguno.
+ * @param {(density: number) => void} options.onDensityChange Multiplicador de la tasa de emisión.
+ */
+export function createParticleControls({ select, slidersContainer, onPresetChange, onDensityChange }) {
+  select.add(new Option('Ninguno', ''));
+  for (const [key, preset] of Object.entries(PRESETS)) {
+    select.add(new Option(preset.label, key));
+  }
+  select.addEventListener('change', () => onPresetChange(select.value || null));
+
+  const density = createSlider(DENSITY_SLIDER, (value) => onDensityChange(value / HUNDREDTHS));
+  slidersContainer.append(density.element);
+}
+
+/**
+ * Construye los controles de exportación: formato, calidad (solo para
+ * JPG), inclusión de partículas y botón de descarga.
+ *
+ * @param {object} options
+ * @param {HTMLSelectElement} options.format Selector de formato (valores 'PNG' o 'JPEG').
+ * @param {HTMLElement} options.qualityContainer Contenedor del deslizador de calidad.
+ * @param {HTMLInputElement} options.includeParticles Casilla para incluir partículas.
+ * @param {HTMLButtonElement} options.button Botón de descarga.
+ * @param {(settings: {format: string, quality: number, includeParticles: boolean}) => void} options.onExport
+ */
+export function createExportControls({ format, qualityContainer, includeParticles, button, onExport }) {
+  let quality = QUALITY_SLIDER.initial;
+  const slider = createSlider(QUALITY_SLIDER, (value) => {
+    quality = value;
+  });
+  qualityContainer.append(slider.element);
+  const syncQuality = () => {
+    qualityContainer.hidden = format.value !== 'JPEG';
+  };
+  format.addEventListener('change', syncQuality);
+  syncQuality();
+
+  button.addEventListener('click', () => onExport({
+    format: format.value,
+    quality: quality / HUNDREDTHS,
+    includeParticles: includeParticles.checked,
+  }));
 }
 
 /**
