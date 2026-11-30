@@ -5,6 +5,7 @@
  * pipeline → se agenda un recálculo para el siguiente cuadro → el pipeline
  * se aplica desde la imagen original → el resultado se pinta en el canvas.
  */
+import { flattenOnto } from './core/compositing.js';
 import { ImageBuffer } from './core/ImageBuffer.js';
 import { OperationStage, Pipeline } from './core/Pipeline.js';
 import { Renderer } from './core/Renderer.js';
@@ -19,21 +20,26 @@ import {
   threshold,
 } from './filters/color.js';
 import { applyKernel, gaussianBlur, sobel } from './filters/convolution.js';
+import { ParticleSystem } from './particles/ParticleSystem.js';
 import { cropBuffer } from './transforms/crop.js';
 import { isIdentityTransform, transformBuffer } from './transforms/geometry.js';
 import { downsampleBox } from './transforms/sampling.js';
 import {
   createColorControls,
   createConvolutionControls,
+  createExportControls,
+  createParticleControls,
   createTransformControls,
   renderOperationList,
 } from './ui/controls.js';
 import { CropTool } from './ui/cropTool.js';
 import { OverlayLayer } from './ui/overlay.js';
 import {
+  ExportFormat,
   LARGE_IMAGE_SIDE,
   bindDropZone,
   bindFilePicker,
+  exportImage,
   formatBytes,
   isLargeImage,
   loadImageElement,
@@ -69,6 +75,12 @@ const TRANSFORM_KEY = 'transform';
 const PREVIEW_MAX_SIDE = 1024;
 const PREVIEW_BUDGET_MS = 50;
 
+/** Fondo con el que se aplana la transparencia al exportar en un formato sin alfa (JPG). */
+const EXPORT_BACKGROUND = Object.freeze([255, 255, 255]);
+
+/** Sufijo del nombre de los archivos exportados. */
+const EXPORT_SUFFIX = '-pixlab';
+
 /** Etapas que se omiten mientras se selecciona el recorte: se elige sobre la imagen original. */
 const CROP_PREVIEW_EXCLUDED = Object.freeze([OperationStage.CROP, OperationStage.GEOMETRY]);
 
@@ -99,6 +111,8 @@ const elements = {
   zoomOut: document.getElementById('zoom-out'),
   zoomActual: document.getElementById('zoom-actual'),
   zoomFit: document.getElementById('zoom-fit'),
+  exportControls: document.getElementById('export-controls'),
+  particleStats: document.getElementById('particle-stats'),
 };
 
 const renderer = new Renderer({
@@ -109,6 +123,11 @@ const renderer = new Renderer({
 });
 
 const pipeline = new Pipeline();
+
+const particles = new ParticleSystem();
+
+/** Nombre del archivo cargado sin extensión, base del nombre al exportar. */
+let sourceName = 'imagen';
 
 /**
  * Operación del pipeline asociada a cada control con estado activo
@@ -225,10 +244,13 @@ function render() {
   const { result, ms } = measured;
   if (preview) {
     // La vista previa se muestra al tamaño que tendrá el resultado completo
-    renderer.drawImage(result, { width: result.width * previewFactor, height: result.height * previewFactor });
+    const logical = { width: result.width * previewFactor, height: result.height * previewFactor };
+    particles.setBounds(logical.width, logical.height);
+    renderer.drawImage(result, logical);
     elements.pipelineTiming.textContent = `Vista previa 1/${previewFactor}: ${formatMs(ms)}`;
   } else {
     lastFullRenderMs = ms;
+    particles.setBounds(result.width, result.height);
     renderer.drawImage(result);
     elements.pipelineTiming.textContent = operations.length > 0
       ? `Cálculo: ${formatMs(ms)} · ${result.width} × ${result.height} px`
@@ -437,6 +459,75 @@ const convolutionControls = createConvolutionControls({
   onFilter: addPixelFilter,
 });
 
+/**
+ * Muestra las estadísticas de la animación de partículas.
+ *
+ * @param {{fps: number, frameMs: number, count: number}} stats
+ */
+function showParticleStats({ fps, frameMs, count }) {
+  elements.particleStats.textContent =
+    `${count} partículas · ${Math.round(fps)} fps · ${formatMs(frameMs)} por cuadro`;
+}
+
+/**
+ * Activa un preajuste de partículas o detiene la animación.
+ *
+ * @param {string|null} presetKey Clave del preajuste, o null para ninguno.
+ */
+function selectParticlePreset(presetKey) {
+  particles.configure(presetKey);
+  particles.prewarm();
+  if (presetKey) {
+    renderer.startParticleLoop(particles, showParticleStats);
+  } else {
+    renderer.stopParticleLoop();
+    elements.particleStats.textContent = '';
+  }
+}
+
+/**
+ * Exporta el resultado a resolución completa: recalcula el pipeline sin
+ * vista previa, compone las partículas con su estado actual si se pidió
+ * y, para JPG, aplana la transparencia sobre blanco.
+ *
+ * @param {{format: string, quality: number, includeParticles: boolean}} settings
+ */
+async function exportResult({ format, quality, includeParticles }) {
+  showStatus('Exportando…');
+  try {
+    let buffer = pipeline.apply();
+    if (includeParticles && particles.preset) {
+      buffer = renderer.flatten(buffer, particles);
+    }
+    const exportFormat = ExportFormat[format];
+    if (exportFormat === ExportFormat.JPEG) {
+      buffer = flattenOnto(buffer, EXPORT_BACKGROUND);
+    }
+    const baseName = `${sourceName}${EXPORT_SUFFIX}`;
+    await exportImage(buffer, { format: exportFormat, quality, baseName });
+    showStatus(`Exportado: ${baseName}.${exportFormat.extension} (${buffer.width} × ${buffer.height} px)`, 'success');
+  } catch (error) {
+    showStatus(error.message, 'error');
+  }
+}
+
+createParticleControls({
+  select: document.getElementById('particle-preset'),
+  slidersContainer: document.getElementById('particle-sliders'),
+  onPresetChange: selectParticlePreset,
+  onDensityChange: (density) => {
+    particles.density = density;
+  },
+});
+
+createExportControls({
+  format: document.getElementById('export-format'),
+  qualityContainer: document.getElementById('export-quality'),
+  includeParticles: document.getElementById('export-particles'),
+  button: document.getElementById('export-button'),
+  onExport: exportResult,
+});
+
 const transformControls = createTransformControls({
   container: document.getElementById('transform-controls'),
   onChange: handleTransformChange,
@@ -466,6 +557,8 @@ async function handleFile(file) {
     }
 
     const sourceBuffer = ImageBuffer.fromImageElement(image);
+    sourceName = file.name.replace(/\.[^.]+$/, '');
+    particles.clear();
     if (cropTool.active) {
       finishCrop();
     }
@@ -483,6 +576,7 @@ async function handleFile(file) {
     elements.emptyState.hidden = true;
     elements.stage.hidden = false;
     elements.zoomBar.hidden = false;
+    elements.exportControls.hidden = false;
     setZoom(null);
     elements.editingControls.disabled = false;
     showImageInfo(file, sourceBuffer);
