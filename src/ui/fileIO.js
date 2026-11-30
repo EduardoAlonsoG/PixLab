@@ -1,6 +1,6 @@
 /**
- * Entrada de archivos: selector de archivo, arrastrar y soltar,
- * validación y decodificación de la imagen.
+ * Entrada y salida de archivos: selector de archivo, arrastrar y soltar,
+ * validación y decodificación de la imagen, y exportación a PNG o JPG.
  */
 
 /** Tipos MIME de imagen aceptados. */
@@ -152,4 +152,46 @@ export function bindDropZone(zone, onFile) {
       onFile(file);
     }
   });
+}
+
+/** Formatos de exportación: tipo MIME y extensión del archivo. */
+export const ExportFormat = Object.freeze({
+  PNG: Object.freeze({ type: 'image/png', extension: 'png' }),
+  JPEG: Object.freeze({ type: 'image/jpeg', extension: 'jpg' }),
+});
+
+/**
+ * Codifica un buffer en el formato indicado y lo descarga. El buffer se
+ * vuelca 1:1 en un canvas temporal y el navegador lo codifica con
+ * toBlob; la calidad solo aplica a formatos con pérdida (JPG).
+ *
+ * @param {import('../core/ImageBuffer.js').ImageBuffer} buffer Imagen a exportar.
+ * @param {object} options
+ * @param {{type: string, extension: string}} options.format Uno de ExportFormat.
+ * @param {number} [options.quality] Calidad de compresión en [0, 1].
+ * @param {string} options.baseName Nombre del archivo sin extensión.
+ * @returns {Promise<Blob>} Archivo generado.
+ */
+export async function exportImage(buffer, { format, quality, baseName }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = buffer.width;
+  canvas.height = buffer.height;
+  canvas.getContext('2d').putImageData(buffer.toImageData(), 0, 0);
+
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (result) => (result ? resolve(result) : reject(new Error('El navegador no pudo codificar la imagen.'))),
+      format.type,
+      quality,
+    );
+  });
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${baseName}.${format.extension}`;
+  link.click();
+  // Se libera después de que el navegador inicie la descarga
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return blob;
 }
