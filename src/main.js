@@ -19,6 +19,7 @@ import {
   sepia,
   threshold,
 } from './filters/color.js';
+import { CURVE_CHANNELS, applyToneCurve, isIdentityCurve } from './curves/toneCurve.js';
 import { applyKernel, gaussianBlur, sobel } from './filters/convolution.js';
 import { DEFAULT_LIGHTING, ShadingModel, shade } from './lighting/phong.js';
 import { ParticleSystem } from './particles/ParticleSystem.js';
@@ -28,6 +29,7 @@ import { downsampleBox } from './transforms/sampling.js';
 import {
   createColorControls,
   createConvolutionControls,
+  createCurveControls,
   createExportControls,
   createLightingControls,
   createParticleControls,
@@ -71,6 +73,9 @@ const TRANSFORM_KEY = 'transform';
 
 /** Clave de la operación única de iluminación. */
 const LIGHTING_KEY = 'lighting';
+
+/** Clave de la operación única de curva de tono. */
+const TONE_CURVE_KEY = 'toneCurve';
 
 /**
  * Previsualización reducida (CLAUDE.md, sección 4.6): mientras se arrastra
@@ -374,6 +379,8 @@ function resetControl(key) {
     transformControls.reset();
   } else if (key === LIGHTING_KEY) {
     resetLighting();
+  } else if (key === TONE_CURVE_KEY) {
+    curveControls.reset();
   } else if (key !== CROP_KEY) {
     colorControls.resetControl(key);
     convolutionControls.resetControl(key);
@@ -448,6 +455,7 @@ function resetOperations() {
   colorControls.resetAll();
   convolutionControls.resetAll();
   transformControls.reset();
+  curveControls.reset();
   resetLighting();
   scheduleRender();
 }
@@ -611,6 +619,32 @@ const lightingControls = createLightingControls({
   },
 });
 
+/**
+ * Sincroniza la curva de tono: una sola operación con las cuatro curvas,
+ * que desaparece cuando todas vuelven a la identidad. Mientras se arrastra
+ * un punto se usa la vista previa, igual que con los deslizadores.
+ *
+ * @param {object} params Parámetros de applyToneCurve.
+ * @param {boolean} dragging true mientras se arrastra un punto de control.
+ */
+function handleCurveChange(params, dragging) {
+  interacting = dragging;
+  const identity = CURVE_CHANNELS.every((channel) => isIdentityCurve(params[channel]));
+  syncOperation(TONE_CURVE_KEY, identity ? null : params, {
+    type: TONE_CURVE_KEY,
+    fn: applyToneCurve,
+    stage: OperationStage.PIXEL,
+  });
+}
+
+const curveControls = createCurveControls({
+  canvas: document.getElementById('curve-editor'),
+  channels: document.getElementById('curve-channels'),
+  method: document.getElementById('curve-method'),
+  resetButton: document.getElementById('curve-reset'),
+  onChange: handleCurveChange,
+});
+
 const transformControls = createTransformControls({
   container: document.getElementById('transform-controls'),
   onChange: handleTransformChange,
@@ -653,6 +687,7 @@ async function handleFile(file) {
     colorControls.resetAll();
     convolutionControls.resetAll();
     transformControls.reset();
+    curveControls.reset();
     resetLighting();
     renderFailed = false;
     render();
