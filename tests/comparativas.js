@@ -9,7 +9,9 @@
 import { ImageBuffer } from '../src/core/ImageBuffer.js';
 import { SobelMode, gaussianBlur, sobel } from '../src/filters/convolution.js';
 import { DEFAULT_LIGHTING, ShadingModel, shade } from '../src/lighting/phong.js';
-import { midpointCircle } from '../src/primitives/circle.js';
+import { CurveMethod, sampleCurve } from '../src/curves/toneCurve.js';
+import { midpointCircle, midpointDisc } from '../src/primitives/circle.js';
+import { bresenhamLine } from '../src/primitives/line.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
 import { Interpolation } from '../src/transforms/sampling.js';
@@ -173,6 +175,49 @@ function renderLighting() {
 }
 
 renderLighting();
+
+/** Figura 7: Catmull-Rom contra Bézier sobre los mismos puntos de control. */
+function renderCurves() {
+  const size = CONVOLUTION_PANEL;
+  const pad = 16;
+  const buffer = new ImageBuffer(size, size);
+  buffer.data.fill(255);
+  // Ventana [0, 255]² → puerto de vista con el eje y hacia arriba
+  const toPixel = (x, y) => [Math.round(pad + (x / 255) * (size - 2 * pad)), Math.round(size - pad - (y / 255) * (size - 2 * pad))];
+  const plot = (color) => (x, y) => buffer.setPixel(x, y, ...color, 255);
+  const polyline = (points, color, dashed = false) => {
+    for (let i = 1; i < points.length; i++) {
+      const [x0, y0] = toPixel(...points[i - 1]);
+      const [x1, y1] = toPixel(...points[i]);
+      bresenhamLine(x0, y0, x1, y1, (x, y, step) => {
+        if (!dashed || Math.floor(step / 4) % 2 === 0) {
+          plot(color)(x, y);
+        }
+      });
+    }
+  };
+  for (let k = 0; k <= 4; k++) {
+    polyline([[64 * k, 0], [64 * k, 255]], [225, 225, 225]);
+    polyline([[0, 64 * k], [255, 64 * k]], [225, 225, 225]);
+  }
+  const control = [[0, 0], [60, 170], [160, 40], [255, 255]];
+  polyline(control, [150, 150, 150], true);
+  for (const [method, color] of [[CurveMethod.CATMULL_ROM, [230, 110, 20]], [CurveMethod.BEZIER, [30, 80, 200]]]) {
+    const values = sampleCurve(control, method);
+    polyline(Array.from(values, (y, x) => [x, Math.max(-20, Math.min(275, y))]), color);
+  }
+  for (const [x, y] of control) {
+    const [cx, cy] = toPixel(x, y);
+    midpointDisc(cx, cy, 4, (xStart, xEnd, row) => {
+      for (let column = xStart; column <= xEnd; column++) {
+        plot([20, 20, 20])(column, row);
+      }
+    });
+  }
+  document.getElementById('curves').getContext('2d').putImageData(buffer.toImageData(), 0, 0);
+}
+
+renderCurves();
 
 const midpointPixels = showCircle('circle-midpoint', midpointCircle);
 document.getElementById('circle-midpoint-caption').textContent = `Punto medio: ${midpointPixels} píxeles, cerrada`;
