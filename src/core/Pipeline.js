@@ -7,15 +7,17 @@
  * de cuantización y permite modificar o quitar cualquier operación.
  *
  * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero todas las
- * operaciones geométricas y después las de píxel (color y convolución),
- * para que las coordenadas geométricas se refieran siempre al espacio de
- * la imagen original. Dentro de cada etapa se respeta el orden en que el
- * usuario agregó las operaciones.
+ * operaciones geométricas y después las de píxel (color, iluminación,
+ * curvas, ruido y convolución), para que las coordenadas geométricas se
+ * refieran siempre al espacio de la imagen original. Dentro de cada etapa
+ * se respeta el orden en que el usuario agregó las operaciones.
  */
 
 /** Etapas del pipeline. */
 export const OperationStage = Object.freeze({
+  /** Recorte, rotación, reflexión, escalado y sesgado: cambian la posición de los píxeles. */
   GEOMETRY: 'geometry',
+  /** Color, iluminación, curvas, ruido y convolución: cambian el valor de los píxeles. */
   PIXEL: 'pixel',
 });
 
