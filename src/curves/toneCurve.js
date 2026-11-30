@@ -8,7 +8,7 @@
  * x ∈ [0, 255]; sus extremos están fijos en (0, 0) y (255, 255).
  */
 import { CHANNELS, ImageBuffer } from '../core/ImageBuffer.js';
-import { clampByte } from '../utils/clamp.js';
+import { CHANNEL_LEVELS, clampByte } from '../utils/clamp.js';
 import { bezierPoint, catmullRomSlopes, evaluateCatmullRom } from './interpolation.js';
 
 /** Métodos de construcción de la curva. */
@@ -24,8 +24,6 @@ export const CURVE_CHANNELS = Object.freeze(['master', 'red', 'green', 'blue']);
 
 /** Curva identidad: la diagonal y = x. */
 export const IDENTITY_CURVE = Object.freeze([Object.freeze([0, 0]), Object.freeze([255, 255])]);
-
-const LEVELS = 256;
 
 /** Muestras del parámetro t para invertir x(t) en la curva de Bézier. */
 const BEZIER_SAMPLES = 1024;
@@ -46,10 +44,10 @@ const BEZIER_SAMPLES = 1024;
  * @returns {Float64Array} y para x = 0, 1, …, 255.
  */
 export function sampleCurve(points, method) {
-  const values = new Float64Array(LEVELS);
+  const values = new Float64Array(CHANNEL_LEVELS);
   if (method === CurveMethod.CATMULL_ROM) {
     const slopes = catmullRomSlopes(points);
-    for (let x = 0; x < LEVELS; x++) {
+    for (let x = 0; x < CHANNEL_LEVELS; x++) {
       values[x] = evaluateCatmullRom(points, slopes, x);
     }
     return values;
@@ -57,9 +55,9 @@ export function sampleCurve(points, method) {
 
   let previous = bezierPoint(points, 0);
   let level = 0;
-  for (let s = 1; s <= BEZIER_SAMPLES && level < LEVELS; s++) {
+  for (let s = 1; s <= BEZIER_SAMPLES && level < CHANNEL_LEVELS; s++) {
     const current = bezierPoint(points, s / BEZIER_SAMPLES);
-    while (level < LEVELS && level <= current[0]) {
+    while (level < CHANNEL_LEVELS && level <= current[0]) {
       const span = current[0] - previous[0];
       const t = span > 0 ? (level - previous[0]) / span : 0;
       values[level] = previous[1] + t * (current[1] - previous[1]);
@@ -82,8 +80,8 @@ export function sampleCurve(points, method) {
  */
 export function buildCurveLut(points, method) {
   const values = sampleCurve(points, method);
-  const lut = new Uint8ClampedArray(LEVELS);
-  for (let i = 0; i < LEVELS; i++) {
+  const lut = new Uint8ClampedArray(CHANNEL_LEVELS);
+  for (let i = 0; i < CHANNEL_LEVELS; i++) {
     lut[i] = clampByte(values[i]);
   }
   return lut;
@@ -111,8 +109,8 @@ export function isIdentityCurve(points) {
  * @returns {Uint8ClampedArray}
  */
 export function composeLuts(outer, inner) {
-  const lut = new Uint8ClampedArray(LEVELS);
-  for (let v = 0; v < LEVELS; v++) {
+  const lut = new Uint8ClampedArray(CHANNEL_LEVELS);
+  for (let v = 0; v < CHANNEL_LEVELS; v++) {
     lut[v] = outer[inner[v]];
   }
   return lut;

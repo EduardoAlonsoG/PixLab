@@ -7,10 +7,7 @@
  * devuelven uno nuevo; el canal alfa se copia sin cambios.
  */
 import { CHANNELS, ImageBuffer } from '../core/ImageBuffer.js';
-import { CHANNEL_MAX, clamp, clampByte } from '../utils/clamp.js';
-
-/** Número de niveles distintos de un canal de 8 bits. */
-const CHANNEL_LEVELS = 256;
+import { CHANNEL_LEVELS, CHANNEL_MAX, clamp, clampByte } from '../utils/clamp.js';
 
 /** Gris medio: punto fijo del ajuste de contraste. */
 const MID_GRAY = 128;

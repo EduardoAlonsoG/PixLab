@@ -13,6 +13,9 @@ export const CHANNEL_MIN = 0;
 /** Valor máximo de un canal de color de 8 bits. */
 export const CHANNEL_MAX = 255;
 
+/** Número de niveles distintos de un canal de 8 bits. */
+export const CHANNEL_LEVELS = CHANNEL_MAX + 1;
+
 /**
  * Acota un valor al intervalo cerrado [min, max].
  *
