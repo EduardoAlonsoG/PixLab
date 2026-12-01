@@ -1,6 +1,6 @@
 # PixLab
 
-Editor de imágenes con filtros de color, transformaciones geométricas, convolución y sistema de partículas, implementado **desde cero** con manipulación directa de píxeles sobre HTML5 Canvas.
+Editor de imágenes con filtros de color, transformaciones geométricas y proyectivas, convolución, iluminación, curvas de tono, ruido fractal y sistema de partículas, implementado **desde cero** con manipulación directa de píxeles sobre HTML5 Canvas.
 
 Proyecto final de la asignatura **Graficación por Computadora**, ESCOM (IPN), semestre agosto-diciembre 2026.
 
@@ -25,7 +25,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 | 6 | Iluminación de Phong por mapa de normales | Terminada |
 | 7 | Curva de tono paramétrica: Hermite, Catmull-Rom y Bézier | Terminada |
 | 8 | Ruido fractal por desplazamiento del punto medio | Terminada |
-| 9 | Perspectiva (opcional), deshacer y rehacer, histograma | Pendiente |
+| 9 | Corrección de perspectiva, deshacer y rehacer, histograma | Terminada |
 
 ### Técnicas implementadas
 
@@ -33,6 +33,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Tablas de consulta (LUT)** en los filtros por canal: unas 3.6 veces más rápidas que el cálculo directo.
 - **Transformaciones geométricas:** rotación en ángulo arbitrario alrededor del centro, reflexión, escalado y sesgado con matrices homogéneas 3×3 propias, compuestas en una sola matriz y aplicadas por mapeo inverso. Interpolación seleccionable: vecino más cercano o bilineal con alfa premultiplicado.
 - **Recorte interactivo** por arrastre del ratón, con manejadores para redimensionar, siempre en coordenadas de la imagen original.
+- **Corrección de perspectiva:** homografía calculada a partir de cuatro esquinas que se arrastran sobre la imagen (sistema de 8 × 8 resuelto por eliminación gaussiana con pivoteo parcial) y aplicada por mapeo inverso con división homogénea. La guía muestra una rejilla proyectiva que converge hacia los puntos de fuga.
 - **Primitivas propias:** la interfaz sobre la imagen se dibuja con Bresenham, circunferencia y círculo relleno por punto medio, y recorte de segmentos de Cohen-Sutherland, escribiendo directamente sobre el `ImageData`; nunca con `lineTo`, `arc` ni `strokeRect`.
 - **Zoom** de 25 % a 1600 % con desplazamiento, basado en la transformación ventana-puerto de vista.
 - **Convolución:** motor genérico para kernels de cualquier lado impar (caja, gaussianos, enfoque, relieve, laplaciano), desenfoque gaussiano de σ variable por convolución separable, y detección de bordes de Sobel con visualización de la dirección del gradiente como matiz.
@@ -42,7 +43,9 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Sistema de partículas:** nieve, destellos y bokeh animados sobre la imagen, con integración de Euler semi-implícita, rasterización propia y composición over de Porter-Duff o aditiva, implementadas a mano.
 - **Exportación** a PNG o JPG (con calidad ajustable) a resolución completa, con las partículas en su estado actual.
 - **Previsualización reducida:** mientras se arrastra un deslizador sobre una imagen grande, el pipeline se aplica a una copia reducida por promedio de áreas (unas 16 veces más rápido) y al soltar se recalcula a resolución completa.
-- **Pipeline no destructivo** con orden fijo por etapa: recorte, transformación afín y operaciones de píxel.
+- **Histograma RGB en tiempo real**, con media y desviación de la luma y porcentaje de píxeles saturados; las barras se suman con composición aditiva.
+- **Deshacer y rehacer** (30 pasos) guardando la lista de operaciones serializada, unos cientos de bytes por estado en lugar de una copia de la imagen.
+- **Pipeline no destructivo** con orden fijo por etapa: recorte, perspectiva, transformación afín y operaciones de píxel.
 
 El fundamento matemático de cada técnica está en [docs/tecnicas.md](docs/tecnicas.md), y las pruebas y mediciones en [docs/pruebas.md](docs/pruebas.md).
 
@@ -83,7 +86,7 @@ Después, abrir en el navegador:
 - Aplicación: <http://localhost:8000>
 - Pruebas unitarias: <http://localhost:8000/tests/>
 - Mediciones de rendimiento: <http://localhost:8000/tests/benchmark.html>
-- Comparativas visuales de las fases 3 a 4: <http://localhost:8000/tests/comparativas.html>
+- Comparativas visuales (figuras 1 a 8 de `docs/img/comparativas.png`): <http://localhost:8000/tests/comparativas.html>
 
 Como alternativa, también sirve `npx vite` si se tiene Node.js instalado.
 
@@ -94,7 +97,7 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 1. Cargar una imagen con **Abrir imagen** o arrastrándola sobre el lienzo.
 2. Ajustar brillo, contraste y saturación con los deslizadores. Umbral y posterización se activan con su casilla o al mover su deslizador.
 3. Activar la escala de grises y elegir su variante en el selector; cambiarla con el filtro activo permite comparar las tres al instante. Sepia y negativo se aplican con sus botones.
-4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; los círculos de las esquinas la redimensionan, <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela.
+4. En **Transformaciones**, ajustar rotación (con giros rápidos de 90°), reflexión, escala y sesgado, y elegir el método de interpolación. **Recortar…** muestra la imagen original para arrastrar la región; los círculos de las esquinas la redimensionan, <kbd>Enter</kbd> la aplica y <kbd>Esc</kbd> cancela. **Corregir perspectiva…** muestra cuatro esquinas: se arrastran a los vértices del plano que debe quedar rectangular (una hoja, una fachada) y se aplica con <kbd>Enter</kbd>.
 5. En **Convolución**, activar el desenfoque gaussiano y ajustar σ, o aplicar un kernel o la detección de bordes con sus botones.
 6. En **Curva de tono**, elegir la curva (Maestra, R, G o B) y hacer clic en la gráfica para agregar puntos; arrastrarlos los mueve y doble clic los quita.
 7. En **Iluminación**, activar la casilla y arrastrar sobre la imagen para mover la luz; los deslizadores ajustan el relieve, la altura de la luz y los coeficientes ka, kd, ks y n.
@@ -103,12 +106,24 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 10. En **Archivo → Exportar**, elegir PNG o JPG y pulsar **Descargar**; la casilla decide si se incluyen las partículas.
 11. Con la barra de zoom de la esquina superior derecha: **−**, **+**, **100 %** y **Ajustar**. Al ampliar, cada píxel se ve como un bloque.
 12. La sección **Operaciones** muestra la cadena en el orden en que se aplica. Cualquier operación se quita con ✕, y **Restablecer** vuelve a la imagen original.
+13. **Deshacer** y **Rehacer** (o <kbd>Ctrl</kbd>+<kbd>Z</kbd> y <kbd>Ctrl</kbd>+<kbd>Y</kbd>) recorren los últimos 30 cambios; el arrastre completo de un deslizador cuenta como un solo cambio.
+14. La sección **Histograma** muestra la distribución de los tres canales del resultado, la media (μ) y la desviación (σ) de la luma y el porcentaje de píxeles saturados en 0 y 255.
 
 ## Evidencias visuales
 
 Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, el modelo de iluminación de Phong término a término, curvas que interpolan contra curvas que aproximan, y ruido fractal con tres exponentes de Hurst.
 
 ![Comparativas de transformaciones y primitivas](docs/img/comparativas.png)
+
+Corrección de perspectiva: las esquinas marcadas sobre una hoja fotografiada en ángulo, con la rejilla proyectiva, y la hoja rectificada:
+
+![Esquinas de la perspectiva](docs/img/fase9-perspectiva-esquinas.png)
+
+![Hoja rectificada](docs/img/fase9-perspectiva-resultado.png)
+
+Histograma con composición aditiva de los tres canales:
+
+![Histograma](docs/img/fase9-histograma.png)
 
 Textura de nubes por ruido fractal compuesta sobre un degradado:
 
@@ -141,6 +156,6 @@ Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
 
 | Herramienta | Uso |
 |---|---|
-| Claude Code (Anthropic) | Generación de código y documentación de las fases 1 y 2 a partir de la especificación del proyecto (CLAUDE.md), pruebas automatizadas en el navegador y redacción de borradores de `docs/` |
+| Claude Code (Anthropic) | Generación de código y documentación de las fases 1 a 9 a partir de la especificación del proyecto (CLAUDE.md y MEJORAS.md), pruebas automatizadas en el navegador, mediciones y redacción de borradores de `docs/` |
 
 **Aportaciones propias:** *pendiente de completar por el autor.*
