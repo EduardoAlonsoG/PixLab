@@ -371,9 +371,17 @@ body {
 }
 
 .panel__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   font-size: 18px;
   font-weight: 600;
+}
+
+.panel__logo {
+  width: 28px;
+  height: 28px;
 }
 
 .panel__subtitle {
