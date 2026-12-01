@@ -115,7 +115,7 @@ const FULL_TURN_DEGREES = 360;
 
 /**
  * Deslizadores de la transformación afín. Todos modifican una sola
- * operación del pipeline (CLAUDE.md, sección 3.2), así que `neutral` es
+ * operación del pipeline, así que `neutral` es
  * el valor identidad de cada parámetro.
  */
 export const TRANSFORM_SLIDERS = Object.freeze([

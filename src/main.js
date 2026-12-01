@@ -91,7 +91,7 @@ const TONE_CURVE_KEY = 'toneCurve';
 const NOISE_KEY = 'noise';
 
 /**
- * Previsualización reducida (CLAUDE.md, sección 4.6): mientras se arrastra
+ * Previsualización reducida: mientras se arrastra
  * un deslizador, si el último cálculo completo excedió el presupuesto de
  * un cuadro fluido, el pipeline se aplica sobre una copia reducida cuyo
  * lado mayor no pasa de PREVIEW_MAX_SIDE. Al soltar se recalcula completo.

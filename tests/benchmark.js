@@ -48,7 +48,7 @@ import {
   toneCurveWithoutLut,
 } from './reference.js';
 
-/** Resoluciones de prueba de CLAUDE.md, sección 6. */
+/** Resoluciones de prueba de la especificación: 512×512, 1920×1080 y 4000×3000. */
 const SIZES = [
   [512, 512],
   [1920, 1080],

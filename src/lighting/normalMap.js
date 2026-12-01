@@ -4,7 +4,7 @@
  * La imagen se interpreta como un campo de alturas: los píxeles claros
  * son altos y los oscuros, bajos. La normal de esa superficie en cada
  * píxel se obtiene de su gradiente, calculado con los mismos operadores
- * de Sobel que detectan bordes (sección 6.5 de docs/tecnicas.md).
+ * de Sobel que detectan bordes (ver filters/convolution.js).
  */
 import { CHANNELS, ImageBuffer } from '../core/ImageBuffer.js';
 import { convolveChannel, luminanceMap } from '../filters/convolution.js';

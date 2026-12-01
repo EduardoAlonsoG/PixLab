@@ -13,7 +13,7 @@
  * rehacer. Registrar un estado nuevo descarta los que se podían rehacer.
  */
 
-/** Límite de estados por omisión (CLAUDE.md, sección 4.1). */
+/** Límite de estados por omisión que fija la especificación. */
 export const DEFAULT_HISTORY_LIMIT = 30;
 
 export class History {

@@ -6,7 +6,7 @@
  * `source`, nunca desde el resultado anterior, lo que evita acumular error
  * de cuantización y permite modificar o quitar cualquier operación.
  *
- * Orden fijo de aplicación (CLAUDE.md, sección 3.2): primero el recorte,
+ * Orden fijo de aplicación: primero el recorte,
  * después la corrección de perspectiva, la transformación afín y al final
  * las operaciones de píxel (color, iluminación, curvas, ruido y
  * convolución). Así, las coordenadas del recorte se refieren siempre al

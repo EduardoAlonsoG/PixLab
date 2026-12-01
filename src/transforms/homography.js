@@ -1,5 +1,5 @@
 /**
- * Corrección de perspectiva por homografía (MEJORAS.md, M6).
+ * Corrección de perspectiva por homografía.
  *
  * Una fotografía de un plano (una hoja, una fachada, un cuadro) tomada en
  * ángulo lo muestra como un cuadrilátero, no como un rectángulo. La

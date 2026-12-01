@@ -87,7 +87,7 @@ export function gaussianWeights1D(sigma, radius = gaussianRadius(sigma)) {
 /** Gris medio: sesgo que centra las respuestas con signo, como las del laplaciano. */
 const MID_GRAY_BIAS = 128;
 
-/** Catálogo de kernels de la especificación (CLAUDE.md, sección 4.4). */
+/** Catálogo de kernels de la especificación. */
 export const KERNELS = Object.freeze({
   box3: Object.freeze({
     label: 'Desenfoque de caja 3×3',

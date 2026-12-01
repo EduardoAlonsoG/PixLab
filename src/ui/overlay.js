@@ -3,7 +3,7 @@
  * imagen con primitivas propias, sobre una RasterSurface.
  *
  * La capa cubre el área visible y tiene su resolución en píxeles de
- * dispositivo, no la de la imagen (CLAUDE.md, sección 3.4). Agrega a la
+ * dispositivo, no la de la imagen. Agrega a la
  * superficie la transformación ventana-puerto de vista y el aviso de
  * cambios de la vista (tamaño, desplazamiento o zoom).
  */

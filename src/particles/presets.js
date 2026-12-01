@@ -35,7 +35,7 @@ export function discCoverage(distance, radius) {
 }
 
 /**
- * Opacidad que decae linealmente con la vida restante (CLAUDE.md, sección 4.5).
+ * Opacidad que decae linealmente con la vida restante.
  *
  * Fórmula: α = α₀ · vida / vidaMáxima
  *

@@ -1,6 +1,6 @@
 /**
  * Pruebas unitarias de los módulos de núcleo y filtros. Los valores
- * esperados se calcularon a mano con las fórmulas de docs/tecnicas.md,
+ * esperados se calcularon a mano con las fórmulas de cada técnica,
  * no con el propio código bajo prueba.
  *
  * Uso: servir el proyecto por HTTP y abrir /tests/index.html.

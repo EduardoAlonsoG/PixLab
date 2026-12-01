@@ -1,7 +1,7 @@
 /**
  * Dibujo de la imagen y presentación en pantalla.
  *
- * Mantiene las dos capas del escenario (ver CLAUDE.md, sección 3.4):
+ * Mantiene las dos capas del escenario:
  * - capa de imagen: recibe el mapa de bits resultante con putImageData;
  * - capa de partículas: encima de la anterior, con su propio bucle de
  *   animación; su resolución es la de la imagen, limitada a
