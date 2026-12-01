@@ -12,7 +12,7 @@ Las ediciones son **no destructivas**: la imagen original nunca se modifica. El 
 
 ### Estado actual
 
-Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complemento [MEJORAS.md](MEJORAS.md)):
+Orden de fases según la especificación del proyecto:
 
 | Fase | Contenido | Estado |
 |---|---|---|
@@ -47,7 +47,7 @@ Orden de fases según la especificación ([CLAUDE.md](CLAUDE.md) y su complement
 - **Deshacer y rehacer** (30 pasos) guardando la lista de operaciones serializada, unos cientos de bytes por estado en lugar de una copia de la imagen.
 - **Pipeline no destructivo** con orden fijo por etapa: recorte, perspectiva, transformación afín y operaciones de píxel.
 
-El fundamento matemático de cada técnica está en [docs/tecnicas.md](docs/tecnicas.md), y las pruebas y mediciones en [docs/pruebas.md](docs/pruebas.md).
+Cada función documenta en su comentario la técnica de graficación que implementa y la fórmula que aplica. Las pruebas unitarias, las mediciones de rendimiento y las comparativas visuales se ejecutan en el navegador (ver **Ejecución**).
 
 ## Tecnologías
 
@@ -86,7 +86,7 @@ Después, abrir en el navegador:
 - Aplicación: <http://localhost:8000>
 - Pruebas unitarias: <http://localhost:8000/tests/>
 - Mediciones de rendimiento: <http://localhost:8000/tests/benchmark.html>
-- Comparativas visuales (figuras 1 a 8 de `docs/img/comparativas.png`): <http://localhost:8000/tests/comparativas.html>
+- Comparativas visuales (figuras 1 a 8): <http://localhost:8000/tests/comparativas.html>
 
 Como alternativa, también sirve `npx vite` si se tiene Node.js instalado.
 
@@ -113,37 +113,37 @@ Si después de modificar el código el navegador sigue mostrando la versión ant
 
 Comparativas generadas con el código del proyecto: mapeo directo contra inverso, vecino más cercano contra bilineal, una interpolación contra seis sucesivas, circunferencia por punto medio contra paramétrica, convolución gaussiana y bordes de Sobel con la dirección del gradiente como matiz, el modelo de iluminación de Phong término a término, curvas que interpolan contra curvas que aproximan, y ruido fractal con tres exponentes de Hurst.
 
-![Comparativas de transformaciones y primitivas](docs/img/comparativas.png)
+![Comparativas de transformaciones y primitivas](assets/evidencias/comparativas.png)
 
 Corrección de perspectiva: las esquinas marcadas sobre una hoja fotografiada en ángulo, con la rejilla proyectiva, y la hoja rectificada:
 
-![Esquinas de la perspectiva](docs/img/fase9-perspectiva-esquinas.png)
+![Esquinas de la perspectiva](assets/evidencias/fase9-perspectiva-esquinas.png)
 
-![Hoja rectificada](docs/img/fase9-perspectiva-resultado.png)
+![Hoja rectificada](assets/evidencias/fase9-perspectiva-resultado.png)
 
 Histograma con composición aditiva de los tres canales:
 
-![Histograma](docs/img/fase9-histograma.png)
+![Histograma](assets/evidencias/fase9-histograma.png)
 
 Textura de nubes por ruido fractal compuesta sobre un degradado:
 
-![Ruido fractal](docs/img/fase8-ruido-fractal.png)
+![Ruido fractal](assets/evidencias/fase8-ruido-fractal.png)
 
 Editor de la curva de tono con una curva en S de contraste:
 
-![Curva de tono](docs/img/fase7-curva-tono.png)
+![Curva de tono](assets/evidencias/fase7-curva-tono.png)
 
 Iluminación de Phong sobre la imagen, con el manejador de la luz:
 
-![Iluminación de Phong](docs/img/fase6-iluminacion.png)
+![Iluminación de Phong](assets/evidencias/fase6-iluminacion.png)
 
 Efecto bokeh compuesto de forma aditiva sobre la imagen:
 
-![Efecto bokeh](docs/img/fase5-bokeh.png)
+![Efecto bokeh](assets/evidencias/fase5-bokeh.png)
 
 Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
 
-![Guía de recorte con zoom](docs/img/fase3-5-guia-recorte-zoom.png)
+![Guía de recorte con zoom](assets/evidencias/fase3-5-guia-recorte-zoom.png)
 
 *Pendiente: capturas con fotografías propias de cada técnica y comparativa de las tres variantes de escala de grises.*
 
@@ -156,6 +156,6 @@ Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
 
 | Herramienta | Uso |
 |---|---|
-| Claude Code (Anthropic) | Generación de código y documentación de las fases 1 a 9 a partir de la especificación del proyecto (CLAUDE.md y MEJORAS.md), pruebas automatizadas en el navegador, mediciones y redacción de borradores de `docs/` |
+| Claude Code (Anthropic) | Generación de código y documentación de las fases 1 a 9 a partir de la especificación del proyecto, pruebas automatizadas en el navegador, mediciones y redacción de borradores del documento técnico |
 
 **Aportaciones propias:** *pendiente de completar por el autor.*
