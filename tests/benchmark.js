@@ -34,9 +34,12 @@ import { clipLine } from '../src/primitives/clip.js';
 import { bresenhamLine, ddaLine } from '../src/primitives/line.js';
 import { cropBuffer } from '../src/transforms/crop.js';
 import { IDENTITY_TRANSFORM, buildTransformMatrix, transformBuffer } from '../src/transforms/geometry.js';
+import { rectifyPerspective } from '../src/transforms/homography.js';
 import { Interpolation, downsampleBox } from '../src/transforms/sampling.js';
 import { clampByte } from '../src/utils/clamp.js';
 import { measure, median } from '../src/utils/perf.js';
+import { computeHistogram } from '../src/ui/histogram.js';
+import { OperationStage, Pipeline } from '../src/core/Pipeline.js';
 import {
   estimateHurst,
   forwardMapping,
@@ -142,6 +145,9 @@ function timingTable(title, cases) {
   return rows.map((cells) => `| ${cells.join(' | ')} |`).join('\n');
 }
 
+/** Cuadrilátero de prueba de la perspectiva, relativo a la imagen. */
+const TRAPEZOID = [[0.1, 0.05], [0.9, 0.12], [0.95, 0.95], [0.05, 0.9]];
+
 const TRANSFORMS = [
   ['Rotación 30°, vecino más cercano', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, rotation: 30, interpolation: Interpolation.NEAREST })],
   ['Rotación 30°, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, rotation: 30 })],
@@ -149,6 +155,8 @@ const TRANSFORMS = [
   ['Escala 50 %, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, scaleX: 0.5, scaleY: 0.5 })],
   ['Sesgado X 0.3, bilineal', (b) => transformBuffer(b, { ...IDENTITY_TRANSFORM, shearX: 0.3 })],
   ['Recorte de la mitad central', (b) => cropBuffer(b, { x: b.width / 4, y: b.height / 4, width: b.width / 2, height: b.height / 2 })],
+  ['Perspectiva (trapecio), vecino más cercano', (b) => rectifyPerspective(b, { corners: TRAPEZOID, interpolation: Interpolation.NEAREST })],
+  ['Perspectiva (trapecio), bilineal', (b) => rectifyPerspective(b, { corners: TRAPEZOID, interpolation: Interpolation.BILINEAR })],
 ];
 
 /**
@@ -585,6 +593,54 @@ function hurstTable() {
   return rows.join('\n');
 }
 
+/**
+ * Costo del historial: tamaño y tiempo de serializar y restaurar un estado
+ * típico (siete operaciones, incluidas curva de tono y perspectiva), frente
+ * a guardar una copia de la imagen completa.
+ *
+ * @returns {string}
+ */
+function historyTable() {
+  const pipeline = new Pipeline();
+  pipeline.setSource(buffers[0]);
+  const identityFn = (buffer) => buffer;
+  const operations = [
+    ['brightness', { amount: 40 }, OperationStage.PIXEL],
+    ['contrast', { amount: 25 }, OperationStage.PIXEL],
+    ['transform', { ...IDENTITY_TRANSFORM, rotation: 12, scaleX: 1.2 }, OperationStage.GEOMETRY],
+    ['toneCurve', S_CURVE_PARAMS, OperationStage.PIXEL],
+    ['noise', DEFAULT_NOISE, OperationStage.PIXEL],
+    ['lighting', DEFAULT_LIGHTING, OperationStage.PIXEL],
+    ['perspective', { corners: TRAPEZOID, interpolation: Interpolation.BILINEAR }, OperationStage.PERSPECTIVE],
+  ];
+  for (const [type, params, stage] of operations) {
+    pipeline.addOperation({ type, params, fn: identityFn, stage });
+  }
+  const repetitions = 1000;
+  const state = JSON.stringify(pipeline.snapshot());
+  const serialize = measure(() => {
+    for (let k = 0; k < repetitions; k++) {
+      JSON.stringify(pipeline.snapshot());
+    }
+  }).ms / repetitions;
+  const restore = measure(() => {
+    for (let k = 0; k < repetitions; k++) {
+      pipeline.restore(JSON.parse(state), () => identityFn);
+    }
+  }).ms / repetitions;
+  const [width, height] = SIZES[SIZES.length - 1];
+  const imageBytes = width * height * 4;
+  return [
+    '| Concepto | Valor |',
+    '| --- | --- |',
+    `| Tamaño de un estado (7 operaciones) | ${state.length} bytes |`,
+    `| Serializar (snapshot + JSON) | ${(serialize * 1000).toFixed(1)} µs |`,
+    `| Restaurar (JSON + restore) | ${(restore * 1000).toFixed(1)} µs |`,
+    `| Copia de una imagen de ${width}×${height} | ${(imageBytes / 1e6).toFixed(0)} MB |`,
+    `| 30 estados serializados contra 30 copias | ${((30 * state.length) / 1024).toFixed(1)} KB contra ${((30 * imageBytes) / 1e9).toFixed(2)} GB |`,
+  ].join('\n');
+}
+
 const environment = `Navegador: ${navigator.userAgent}\nNúcleos lógicos: ${navigator.hardwareConcurrency}\n` +
   `Ejecuciones por celda: ${RUNS} (mediana, tras 1 de calentamiento). Tiempos en ms.`;
 document.getElementById('results').textContent = [
@@ -593,6 +649,10 @@ document.getElementById('results').textContent = [
   timingTable('Filtro', FILTERS),
   '## Transformaciones geométricas',
   timingTable('Transformación', TRANSFORMS),
+  '## Histograma RGB y estadísticas de luma',
+  timingTable('Cálculo', [['Histograma de 3 canales + μ, σ y saturados', (buffer) => computeHistogram(buffer)]]),
+  '## Historial: estados serializados contra copias de la imagen',
+  historyTable(),
   '## Mapeo directo contra inverso (1920×1080)',
   holesTable(),
   '## Interpolación única contra sucesiva',
