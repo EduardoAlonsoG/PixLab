@@ -152,10 +152,3 @@ Guía de recorte dibujada con primitivas propias, con zoom al 400 %:
 - Las imágenes de prueba de `tests/` se generan por código (ruido pseudoaleatorio y degradados), por lo que no tienen procedencia externa.
 - Imágenes de muestra en `assets/samples/`: *pendiente; declarar aquí autor, fuente y licencia de cada una.*
 
-## Uso de herramientas de IA
-
-| Herramienta | Uso |
-|---|---|
-| Claude Code (Anthropic) | Generación de código y documentación de las fases 1 a 9 a partir de la especificación del proyecto, pruebas automatizadas en el navegador, mediciones y redacción de borradores del documento técnico |
-
-**Aportaciones propias:** *pendiente de completar por el autor.*
